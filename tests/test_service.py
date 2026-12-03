@@ -477,6 +477,8 @@ class TestGetCompanyKey:
             ('РОЛЬФ БО 001Р-07', 'РОЛЬФ'),
             ('ГТЛК БО 002P-09', 'ГТЛК'),
             ('Тинькофф', 'Тинькофф'),
+            ('Тинькофф', 'Тинькофф'),
+            ('АЛИУМ01Р1', 'АЛИУМ'),
         ],
     )
     def test_get_company_key(self, name: str, expected: str) -> None:

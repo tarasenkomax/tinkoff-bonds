@@ -650,15 +650,12 @@ class BondService(MoneyFormatterMixin):
         Пример: "АПРИ БО-002Р-13" -> "АПРИ"
         Пример: "ВИС ФИНАНС БО-П10" -> "ВИС ФИНАНС"
         Пример: "АФК Система БО 001Р-30" -> "АФК Система"
+        Пример: "АЛИУМ01Р1" -> "АЛИУМ"
         """
-        match = re.search(r'\s+(?:БО[- ]?\d|0\d|П\d|\d)', bond_name)
+        match = re.search(r'\s*(?:БО(?:[- ]?(?:П)?\d)|0\d|П\d|\d)', bond_name)
 
         if match:
             return bond_name[:match.start()].strip()
-
-        match_bo = re.search(r'\s+БО', bond_name)
-        if match_bo:
-            return bond_name[:match_bo.start()].strip()
 
         return bond_name.strip()
 
