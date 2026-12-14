@@ -13,11 +13,8 @@ class MoneyFormatterMixin:
         """
         Форматирует денежное значение для вывода.
 
-        Args:
-            money: Денежное значение T-Tech SDK.
-
-        Returns:
-            Строка вида: 1006.00 ₽
+        :param money: денежное значение T-Tech SDK.
+        :return: строка вида `1006.00 ₽`.
         """
 
         value = self._money_to_decimal(money)
@@ -31,11 +28,8 @@ class MoneyFormatterMixin:
         """
         Конвертирует MoneyValue из SDK в Decimal.
 
-        Args:
-            money: Денежное значение T-Tech SDK.
-
-        Returns:
-            Денежное значение в виде Decimal.
+        :param money: денежное значение T-Tech SDK.
+        :return: денежное значение в виде `Decimal`.
         """
 
         return Decimal(money.units) + Decimal(money.nano) / self.NANO_DIVISOR
@@ -47,12 +41,8 @@ class MoneyFormatterMixin:
         """
         Конвертирует Quotation из SDK в Decimal.
 
-        Args:
-            quotation:
-                Значение Quotation из T-Tech SDK.
-
-        Returns:
-            Значение в Decimal.
+        :param quotation: значение Quotation из T-Tech SDK.
+        :return: значение в виде `Decimal`.
         """
 
         return Decimal(quotation.units) + Decimal(quotation.nano) / self.NANO_DIVISOR
