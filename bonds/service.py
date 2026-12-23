@@ -23,6 +23,7 @@ from bonds.schemas import (
     CouponDay,
     CouponMonth,
     CouponPayment,
+    MoneyAmount,
     _BondMetrics,
 )
 
@@ -299,9 +300,8 @@ class BondService(MoneyFormatterMixin):
                     CouponPayment(
                         bond_name=metric.bond.name,
                         quantity=quantity,
-                        coupon_per_bond=coupon_per_bond,
-                        total_amount=total_amount,
-                        currency=coupon_currency,
+                        coupon_per_bond=MoneyAmount(coupon_per_bond, coupon_currency),
+                        total_amount=MoneyAmount(total_amount, coupon_currency),
                     ),
                 )
 
@@ -327,7 +327,7 @@ class BondService(MoneyFormatterMixin):
 
             total_amount = sum(
                 (
-                    self._to_rub(payment.total_amount, payment.currency)
+                    self._to_rub(payment.total_amount.amount, payment.total_amount.currency)
                     for payments in month_payments.values()
                     for payment in payments
                 ),
@@ -352,10 +352,10 @@ class BondService(MoneyFormatterMixin):
                     month=month,
                     name=self.MONTHS[month - 1],
                     is_current_month=True,
-                    total_amount=total_amount,
+                    total_amount=MoneyAmount(total_amount, 'rub'),
                     days=days,
-                    paid_amount=paid_amount,
-                    remaining_amount=total_amount - paid_amount,
+                    paid_amount=MoneyAmount(paid_amount, 'rub'),
+                    remaining_amount=MoneyAmount(total_amount - paid_amount, 'rub'),
                 )
             else:
                 month_data = CouponMonth(
@@ -363,7 +363,7 @@ class BondService(MoneyFormatterMixin):
                     month=month,
                     name=self.MONTHS[month - 1],
                     is_current_month=False,
-                    total_amount=total_amount,
+                    total_amount=MoneyAmount(total_amount, 'rub'),
                     days=days,
                 )
 
@@ -467,7 +467,7 @@ class BondService(MoneyFormatterMixin):
         self,
         metrics: list[_BondMetrics],
         total_bonds_quantity: int,
-    ) -> dict[str, str | None]:
+    ) -> dict[str, Decimal | None]:
         """
         Рассчитать суммарный процент портфеля для компаний, у которых больше одной облигации.
         """
@@ -482,7 +482,7 @@ class BondService(MoneyFormatterMixin):
         for company, stats in company_stats.items():
             if len(stats['bonds']) > 1:
                 percent = Decimal(stats['quantity']) / Decimal(total_bonds_quantity) * Decimal(100)
-                shares[company] = f'{percent:.2f}%'
+                shares[company] = percent
             else:
                 shares[company] = None
 
@@ -548,17 +548,17 @@ class BondService(MoneyFormatterMixin):
 
         return BondPortfolioInfo(
             total_quantity=total_quantity,
-            total_invested=total_invested,
-            current_value=current_value,
+            total_invested=MoneyAmount(total_invested, 'rub'),
+            current_value=MoneyAmount(current_value, 'rub'),
             change_percent=change_percent,
             coupon_yield_before_tax=coupon_yield_before,
             coupon_yield_after_tax=coupon_yield_after,
             yield_to_maturity_before_tax=portfolio_ytm_before,
             yield_to_maturity_after_tax=portfolio_ytm_after,
-            annual_income_before_tax=annual_income_before_tax,
-            annual_income_after_tax=annual_income_after_tax,
-            monthly_income_before_tax=monthly_income_before_tax,
-            monthly_income_after_tax=monthly_income_after_tax,
+            annual_income_before_tax=MoneyAmount(annual_income_before_tax, 'rub'),
+            annual_income_after_tax=MoneyAmount(annual_income_after_tax, 'rub'),
+            monthly_income_before_tax=MoneyAmount(monthly_income_before_tax, 'rub'),
+            monthly_income_after_tax=MoneyAmount(monthly_income_after_tax, 'rub'),
         )
 
     def _collect_bond_metrics(self) -> list[_BondMetrics]:
@@ -993,7 +993,7 @@ class BondService(MoneyFormatterMixin):
         self,
         metrics: _BondMetrics,
         total_bonds_quantity: int,
-        company_portfolio_percent: str | None = None,
+        company_portfolio_percent: Decimal | None = None,
     ) -> BondInfo:
         """
         Создать DTO с информацией об облигации.
@@ -1005,46 +1005,42 @@ class BondService(MoneyFormatterMixin):
         """
         bond = metrics.bond
         position = metrics.position
-        prefix = '~' if bond.floating_coupon_flag else ''
         bond_currency = get_money_currency(bond.nominal)
-        buy_price = self._format_decimal_with_currency(position.average_position_price, position.currency)
+        buy_price = MoneyAmount(position.average_position_price, normalize_currency(position.currency))
+        buy_price_in_bond_currency = None
 
         if bond_currency != 'rub' and normalize_currency(position.currency) != bond_currency:
-            converted_price = self._convert_currency(
-                position.average_position_price,
-                position.currency,
+            buy_price_in_bond_currency = MoneyAmount(
+                self._convert_currency(
+                    position.average_position_price,
+                    position.currency,
+                    bond_currency,
+                ),
                 bond_currency,
             )
-            converted_price_str = self._format_decimal_with_currency(converted_price, bond_currency)
-            buy_price = f'{buy_price} ({converted_price_str})'
 
         return BondInfo(
             name=bond.name,
             rating=get_rating(bond.name),
             maturity_date=self._format_maturity_date(bond),
-            nominal=self._format_money(bond.nominal),
+            nominal=MoneyAmount(self._money_to_decimal(bond.nominal), bond_currency),
             amortization=self._bool_marker(bond.amortization_flag),
             floater=self._bool_marker(bond.floating_coupon_flag),
             buy_price=buy_price,
+            buy_price_in_bond_currency=buy_price_in_bond_currency,
             quantity=position.quantity,
             coupons_per_year=bond.coupon_quantity_per_year,
-            next_coupon_before_tax=self._format_decimal_with_currency(
-                metrics.next_coupon,
-                metrics.next_coupon_currency,
-            ),
-            next_coupon_after_tax=self._format_decimal_with_currency(
+            next_coupon_before_tax=MoneyAmount(metrics.next_coupon, metrics.next_coupon_currency),
+            next_coupon_after_tax=MoneyAmount(
                 self._calculate_coupon_after_tax(metrics.next_coupon),
                 metrics.next_coupon_currency,
             ),
-            portfolio_percent=f'{self._calculate_position_percent(position, total_bonds_quantity):.2f}%',
+            portfolio_percent=self._calculate_position_percent(position, total_bonds_quantity),
             company_portfolio_percent=company_portfolio_percent,
-            yield_to_maturity=self._format_ytm(
-                prefix=prefix,
-                before_tax=metrics.ytm_before_tax,
-                after_tax=metrics.ytm_after_tax,
-            ),
-            coupon_yield_before_tax=f'{metrics.coupon_yield_before_tax:.2f}%',
-            coupon_yield_after_tax=f'{metrics.coupon_yield_after_tax:.2f}%',
+            yield_to_maturity_before_tax=metrics.ytm_before_tax,
+            yield_to_maturity_after_tax=metrics.ytm_after_tax,
+            coupon_yield_before_tax=metrics.coupon_yield_before_tax,
+            coupon_yield_after_tax=metrics.coupon_yield_after_tax,
         )
 
     @staticmethod
@@ -1059,18 +1055,6 @@ class BondService(MoneyFormatterMixin):
             return '-'
 
         return bond.maturity_date.strftime('%d.%m.%Y')
-
-    @staticmethod
-    def _format_ytm(prefix: str, before_tax: Decimal, after_tax: Decimal) -> str:
-        """
-        Отформатировать пару значений YTM (до/после НДФЛ).
-
-        :param prefix: префикс (например, '~' для флоатеров)
-        :param before_tax: доходность до НДФЛ
-        :param after_tax: доходность после НДФЛ
-        :return: строка вида `15.12% / 13.15%`
-        """
-        return f'{prefix}{before_tax:.2f}% / {prefix}{after_tax:.2f}%'
 
     @staticmethod
     def _bool_marker(value: bool) -> str:

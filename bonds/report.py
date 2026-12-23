@@ -11,6 +11,7 @@ from bonds.schemas import (
     CouponDay,
     CouponMonth,
     CouponPayment,
+    MoneyAmount,
 )
 
 
@@ -128,16 +129,16 @@ class BondReport:
         month_title = f'{month.name} {month.year}'
 
         summary = (f'{month_title:<20}'
-                   f'({self._format_calendar_amount(month.total_amount, sign=True)})')
+                   f'({self._format_calendar_money(month.total_amount, sign=True)})')
 
         if month.is_current_month:
-            paid_amount = month.paid_amount or Decimal(0)
-            remaining_amount = month.remaining_amount or Decimal(0)
+            paid_amount = month.paid_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
+            remaining_amount = month.remaining_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
 
-            summary += f' (выплачено: {self._format_calendar_number(paid_amount)} ₽'
+            summary += f' (выплачено: {self._format_calendar_money(paid_amount)}'
 
-            if remaining_amount > 0:
-                summary += f', осталось: {self._format_calendar_number(remaining_amount)} ₽'
+            if remaining_amount.amount > 0:
+                summary += f', осталось: {self._format_calendar_money(remaining_amount)}'
 
             summary += ')'
 
@@ -150,18 +151,18 @@ class BondReport:
 
         print(
             f'{month_title:<20}'
-            f'({self._format_calendar_amount(total_amount, sign=True)})',
+            f'({self._format_calendar_money(total_amount, sign=True)})',
             end='',
         )
 
         if month.is_current_month:
-            paid_amount = month.paid_amount or Decimal(0)
-            remaining_amount = month.remaining_amount or Decimal(0)
+            paid_amount = month.paid_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
+            remaining_amount = month.remaining_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
 
-            print(f' (выплачено: {self._format_calendar_number(paid_amount)} ₽', end='')
+            print(f' (выплачено: {self._format_calendar_money(paid_amount)}', end='')
 
-            if remaining_amount > 0:
-                print(f', осталось: {self._format_calendar_number(remaining_amount)} ₽', end='')
+            if remaining_amount.amount > 0:
+                print(f', осталось: {self._format_calendar_money(remaining_amount)}', end='')
 
             print(')', end='')
 
@@ -185,15 +186,14 @@ class BondReport:
         bond_name = payment.bond_name
         quantity = payment.quantity
 
-        coupon_per_bond = payment.coupon_per_bond
-        total_amount = payment.total_amount
-        currency_symbol = get_currency_symbol(payment.currency)
+        coupon_per_bond = self._format_calendar_money(payment.coupon_per_bond)
+        total_amount = self._format_calendar_money(payment.total_amount)
 
         print(
             f'  {bond_name:<32}'
             f'{quantity:>5} x '
-            f'{self._format_calendar_number(coupon_per_bond)} {currency_symbol} = '
-            f'{self._format_calendar_number(total_amount)} {currency_symbol}',
+            f'{coupon_per_bond} = '
+            f'{total_amount}',
         )
 
     @staticmethod
@@ -202,17 +202,21 @@ class BondReport:
         return f'{value:,.2f}'.replace(',', ' ')
 
     @classmethod
-    def _format_calendar_amount(
+    def _format_calendar_money(
         cls,
-        value: Decimal,
+        money: MoneyAmount,
         sign: bool = False,
-        currency: str | None = 'rub',
     ) -> str:
         """Отформатировать денежную сумму с валютой и необязательным знаком."""
-        prefix = '+' if sign and value >= 0 else ''
-        currency_symbol = get_currency_symbol(currency)
+        prefix = '+' if sign and money.amount >= 0 else ''
+        currency_symbol = get_currency_symbol(money.currency)
 
-        return f'{prefix}{cls._format_calendar_number(value)} {currency_symbol}'
+        return f'{prefix}{cls._format_calendar_number(money.amount)} {currency_symbol}'
+
+    @staticmethod
+    def _format_money_amount(money: MoneyAmount) -> str:
+        """Отформатировать денежную сумму в табличном формате."""
+        return f'{money.amount:.2f} {get_currency_symbol(money.currency)}'
 
     @staticmethod
     def _format_percent(value: Decimal) -> str:
@@ -233,6 +237,10 @@ class BondReport:
         :return: строка вида `1.234.567,89`
         """
         return f'{value:,.2f}'.replace(',', ' ').replace('.', ',').replace(' ', '.')
+
+    def _format_portfolio_money(self, money: MoneyAmount) -> str:
+        """Отформатировать сумму портфеля в российском формате."""
+        return f'{self._format_decimal_ru(money.amount)} {get_currency_symbol(money.currency)}'
 
     def _colorize(self, text: str, color: str, width: int) -> str:
         """
@@ -261,45 +269,31 @@ class BondReport:
 
         return self._colorize(maturity_date, color, self.MATURITY_WIDTH)
 
-    def _format_buy_price(self, buy_price: str, nominal: str) -> str:
+    def _format_buy_price(
+        self,
+        buy_price: MoneyAmount,
+        nominal: MoneyAmount,
+        buy_price_in_bond_currency: MoneyAmount | None = None,
+    ) -> str:
         """Раскрасить цену покупки (зелёный — ниже номинала, красный — выше)."""
         color = ''
-
-        buy_val, buy_currency = self._parse_money_string(buy_price)
-        nom_val, nom_currency = self._parse_money_string(nominal)
+        text = self._format_money_amount(buy_price)
         comparison_val = None
 
-        if buy_currency == nom_currency:
-            comparison_val = buy_val
-        else:
-            _, separator, converted_part = buy_price.partition(' (')
-            if separator and converted_part.endswith(')'):
-                converted_val, converted_currency = self._parse_money_string(converted_part[:-1])
-                if converted_currency == nom_currency:
-                    comparison_val = converted_val
+        if buy_price_in_bond_currency is not None:
+            text = f'{text} ({self._format_money_amount(buy_price_in_bond_currency)})'
+            if buy_price_in_bond_currency.currency == nominal.currency:
+                comparison_val = buy_price_in_bond_currency.amount
+        elif buy_price.currency == nominal.currency:
+            comparison_val = buy_price.amount
 
         if comparison_val is not None:
-            if comparison_val < nom_val:
+            if comparison_val < nominal.amount:
                 color = self.COLOR_GREEN
-            elif comparison_val > nom_val:
+            elif comparison_val > nominal.amount:
                 color = self.COLOR_RED
 
-        return self._colorize(buy_price, color, self.BUY_PRICE_WIDTH)
-
-    @staticmethod
-    def _parse_money_string(value: str) -> tuple[Decimal, str]:
-        """
-        Разобрать сумму с символом валюты на число и символ.
-
-        Дополнительное значение в скобках, например `1046.86 ₽ (85.39 ¥)`, отбрасывается.
-
-        :param value: строка вида `1000.00 ₽` или `1000.00 ₽ (100.00 ¥)`
-        :return: число и символ валюты
-        """
-        main_part = value.split(' (', 1)[0]
-        number_part, _, currency = main_part.rpartition(' ')
-
-        return Decimal(number_part.replace(' ', '')), currency
+        return self._colorize(text, color, self.BUY_PRICE_WIDTH)
 
     def _format_portfolio_percent(self, bond: BondInfo) -> str:
         """
@@ -311,11 +305,10 @@ class BondReport:
         :return: отформатированная строка для вывода
         """
 
-        bond_text = bond.portfolio_percent
+        bond_text = f'{bond.portfolio_percent:.2f}%'
         bond_color = ''
 
-        val = Decimal(bond_text.replace('%', '').replace(' ', ''))
-        if val > 5.0:
+        if bond.portfolio_percent > Decimal('5'):
             bond_color = self.COLOR_RED
 
         if bond_color:
@@ -323,12 +316,11 @@ class BondReport:
         else:
             bond_text_colored = bond_text
 
-        if bond.company_portfolio_percent:
-            company_text = f'({bond.company_portfolio_percent})'
+        if bond.company_portfolio_percent is not None:
+            company_text = f'({bond.company_portfolio_percent:.2f}%)'
             company_color = ''
 
-            val = Decimal(bond.company_portfolio_percent.replace('%', '').replace(' ', ''))
-            if val > 5.0:
+            if bond.company_portfolio_percent > Decimal('5'):
                 company_color = self.COLOR_RED
 
             if company_color:
@@ -337,12 +329,10 @@ class BondReport:
                 company_text_colored = company_text
 
             combined_text = f'{bond_text_colored} {company_text_colored}'
+            clean_len = len(bond_text) + len(company_text) + 1
         else:
             combined_text = bond_text_colored
-
-        clean_len = len(bond.portfolio_percent)
-        if bond.company_portfolio_percent:
-            clean_len += len(bond.company_portfolio_percent) + 3
+            clean_len = len(bond_text)
 
         padding = ' ' * max(0, self.PORTFOLIO_WIDTH - clean_len)
 
@@ -350,57 +340,78 @@ class BondReport:
 
     def _format_coupon_yield(self, bond: BondInfo, portfolio_yield: Decimal) -> str:
         """Раскрасить купонную доходность в сравнении с общей по портфелю."""
-        current_yield_text = f'{bond.coupon_yield_before_tax} / {bond.coupon_yield_after_tax}'
+        current_yield_text = f'{bond.coupon_yield_before_tax:.2f}% / {bond.coupon_yield_after_tax:.2f}%'
         color = ''
 
-        bond_yield_str = bond.coupon_yield_before_tax.split('%')[0].strip()
-        bond_yield_val = Decimal(bond_yield_str)
-
-        if bond_yield_val > portfolio_yield:
+        if bond.coupon_yield_before_tax > portfolio_yield:
             color = self.COLOR_GREEN
-        elif bond_yield_val < portfolio_yield:
+        elif bond.coupon_yield_before_tax < portfolio_yield:
             color = self.COLOR_RED
 
         return self._colorize(current_yield_text, color, self.CURRENT_YIELD_WIDTH)
+
+    def _format_ytm(self, bond: BondInfo) -> str:
+        """Отформатировать пару значений YTM (до/после НДФЛ)."""
+        prefix = '~' if bond.floater == '+' else ''
+
+        return (
+            f'{prefix}{bond.yield_to_maturity_before_tax:.2f}% / '
+            f'{prefix}{bond.yield_to_maturity_after_tax:.2f}%'
+        )
+
+    @staticmethod
+    def _parse_money(data: dict[str, Any]) -> MoneyAmount:
+        """Восстановить MoneyAmount из JSON-словаря."""
+        return MoneyAmount(
+            amount=Decimal(str(data['amount'])),
+            currency=data['currency'],
+        )
 
     @staticmethod
     def _parse_portfolio_info(data: dict[str, Any]) -> BondPortfolioInfo:
         """Восстановить DTO BondPortfolioInfo из словаря."""
         return BondPortfolioInfo(
             total_quantity=data['total_quantity'],
-            total_invested=Decimal(str(data['total_invested'])),
-            current_value=Decimal(str(data['current_value'])),
+            total_invested=BondReport._parse_money(data['total_invested']),
+            current_value=BondReport._parse_money(data['current_value']),
             change_percent=Decimal(str(data['change_percent'])),
             coupon_yield_before_tax=Decimal(str(data['coupon_yield_before_tax'])),
             coupon_yield_after_tax=Decimal(str(data['coupon_yield_after_tax'])),
             yield_to_maturity_before_tax=Decimal(str(data['yield_to_maturity_before_tax'])),
             yield_to_maturity_after_tax=Decimal(str(data['yield_to_maturity_after_tax'])),
-            annual_income_before_tax=Decimal(str(data['annual_income_before_tax'])),
-            annual_income_after_tax=Decimal(str(data['annual_income_after_tax'])),
-            monthly_income_before_tax=Decimal(str(data['monthly_income_before_tax'])),
-            monthly_income_after_tax=Decimal(str(data['monthly_income_after_tax'])),
+            annual_income_before_tax=BondReport._parse_money(data['annual_income_before_tax']),
+            annual_income_after_tax=BondReport._parse_money(data['annual_income_after_tax']),
+            monthly_income_before_tax=BondReport._parse_money(data['monthly_income_before_tax']),
+            monthly_income_after_tax=BondReport._parse_money(data['monthly_income_after_tax']),
         )
 
     @staticmethod
     def _parse_bond_info(data: dict[str, Any]) -> BondInfo:
         """Восстановить DTO BondInfo из словаря."""
+        converted_price = data.get('buy_price_in_bond_currency')
+        company_percent = data.get('company_portfolio_percent')
+
         return BondInfo(
             name=data['name'],
             rating=data['rating'],
             maturity_date=data['maturity_date'],
-            nominal=data['nominal'],
+            nominal=BondReport._parse_money(data['nominal']),
             amortization=data['amortization'],
             floater=data['floater'],
-            buy_price=data['buy_price'],
+            buy_price=BondReport._parse_money(data['buy_price']),
+            buy_price_in_bond_currency=(
+                BondReport._parse_money(converted_price) if converted_price is not None else None
+            ),
             quantity=data['quantity'],
             coupons_per_year=data['coupons_per_year'],
-            next_coupon_before_tax=data['next_coupon_before_tax'],
-            next_coupon_after_tax=data['next_coupon_after_tax'],
-            portfolio_percent=data['portfolio_percent'],
-            company_portfolio_percent=data.get('company_portfolio_percent'),
-            yield_to_maturity=data['yield_to_maturity'],
-            coupon_yield_before_tax=data['coupon_yield_before_tax'],
-            coupon_yield_after_tax=data['coupon_yield_after_tax'],
+            next_coupon_before_tax=BondReport._parse_money(data['next_coupon_before_tax']),
+            next_coupon_after_tax=BondReport._parse_money(data['next_coupon_after_tax']),
+            portfolio_percent=Decimal(str(data['portfolio_percent'])),
+            company_portfolio_percent=Decimal(str(company_percent)) if company_percent is not None else None,
+            yield_to_maturity_before_tax=Decimal(str(data['yield_to_maturity_before_tax'])),
+            yield_to_maturity_after_tax=Decimal(str(data['yield_to_maturity_after_tax'])),
+            coupon_yield_before_tax=Decimal(str(data['coupon_yield_before_tax'])),
+            coupon_yield_after_tax=Decimal(str(data['coupon_yield_after_tax'])),
         )
 
     def _print_portfolio_info(self, portfolio_info: BondPortfolioInfo) -> None:
@@ -409,9 +420,10 @@ class BondReport:
 
         :param portfolio_info: сводная информация по портфелю
         """
-        difference = portfolio_info.current_value - portfolio_info.total_invested
+        difference = portfolio_info.current_value.amount - portfolio_info.total_invested.amount
         difference_sign = '+' if difference >= 0 else '-'
-        difference_str = f'{difference_sign}{self._format_decimal_ru(abs(difference))} ₽'
+        currency_symbol = get_currency_symbol(portfolio_info.current_value.currency)
+        difference_str = f'{difference_sign}{self._format_decimal_ru(abs(difference))} {currency_symbol}'
 
         change_color = ''
         if portfolio_info.change_percent > 0:
@@ -423,9 +435,9 @@ class BondReport:
         colored_change = f'{change_color}{change_text}{self.COLOR_RESET}' if change_color else change_text
 
         print(f'Кол-во облигаций: {portfolio_info.total_quantity}')
-        print(f'Вложено: {self._format_decimal_ru(portfolio_info.total_invested)} ₽')
+        print(f'Вложено: {self._format_portfolio_money(portfolio_info.total_invested)}')
         print(
-            f'Актуальная цена портфеля: {self._format_decimal_ru(portfolio_info.current_value)} ₽ '
+            f'Актуальная цена портфеля: {self._format_portfolio_money(portfolio_info.current_value)} '
             f'{colored_change}',
         )
         print(
@@ -435,13 +447,13 @@ class BondReport:
         )
         print(
             f'Годовая прибыль (до/после): '
-            f'{self._format_decimal_ru(portfolio_info.annual_income_before_tax)} ₽ / '
-            f'{self._format_decimal_ru(portfolio_info.annual_income_after_tax)} ₽',
+            f'{self._format_portfolio_money(portfolio_info.annual_income_before_tax)} / '
+            f'{self._format_portfolio_money(portfolio_info.annual_income_after_tax)}',
         )
         print(
             f'Ежемесячная прибыль (до/после): '
-            f'{self._format_decimal_ru(portfolio_info.monthly_income_before_tax)} ₽ / '
-            f'{self._format_decimal_ru(portfolio_info.monthly_income_after_tax)} ₽',
+            f'{self._format_portfolio_money(portfolio_info.monthly_income_before_tax)} / '
+            f'{self._format_portfolio_money(portfolio_info.monthly_income_after_tax)}',
         )
         print()
 
@@ -458,19 +470,28 @@ class BondReport:
         portfolio_yield = portfolio_info.coupon_yield_before_tax
 
         for index, bond in enumerate(bonds, start=1):
-            coupon = f'{bond.next_coupon_before_tax} / {bond.next_coupon_after_tax}'
+            coupon = (
+                f'{self._format_money_amount(bond.next_coupon_before_tax)} / '
+                f'{self._format_money_amount(bond.next_coupon_after_tax)}'
+            )
+            nominal = self._format_money_amount(bond.nominal)
 
             maturity = self._format_maturity(bond.maturity_date)
-            buy_price = self._format_buy_price(bond.buy_price, bond.nominal)
+            buy_price = self._format_buy_price(
+                bond.buy_price,
+                bond.nominal,
+                bond.buy_price_in_bond_currency,
+            )
             portfolio_percent = self._format_portfolio_percent(bond)
             coupon_yield = self._format_coupon_yield(bond, portfolio_yield)
+            ytm = self._format_ytm(bond)
 
             print(
                 f'{index:<{self.INDEX_WIDTH}}'
                 f'{bond.name:<{self.NAME_WIDTH}.{self.NAME_WIDTH}}'
                 f'{bond.rating:<{self.RATING_WIDTH}}'
                 f'{maturity}'
-                f'{bond.nominal:<{self.NOMINAL_WIDTH}}'
+                f'{nominal:<{self.NOMINAL_WIDTH}}'
                 f'{bond.amortization:<{self.AMORTIZATION_WIDTH}}'
                 f'{bond.floater:<{self.FLOATER_WIDTH}}'
                 f'{buy_price}'
@@ -479,7 +500,7 @@ class BondReport:
                 f'{coupon:<{self.COUPON_WIDTH}}'
                 f'{portfolio_percent}'
                 f'{coupon_yield}'
-                f'{bond.yield_to_maturity:<{self.YTM_WIDTH}}',
+                f'{ytm:<{self.YTM_WIDTH}}',
             )
         print()
 
@@ -494,18 +515,17 @@ class BondReport:
         return CouponPayment(
             bond_name=data['bond_name'],
             quantity=data['quantity'],
-            coupon_per_bond=Decimal(str(data['coupon_per_bond'])),
-            total_amount=Decimal(str(data['total_amount'])),
-            currency=data.get('currency', 'rub'),
+            coupon_per_bond=BondReport._parse_money(data['coupon_per_bond']),
+            total_amount=BondReport._parse_money(data['total_amount']),
         )
 
     @classmethod
     def _parse_coupon_day(cls, data: dict[str, Any]) -> CouponDay:
         """
-        Восстановить DTO дня купонных выплат из JSON-словаря.
+        Восстановить DTO дня с купонными выплатами из JSON-словаря.
 
         :param data: данные дня с купонными выплатами
-        :return: DTO дня купонных выплат
+        :return: DTO дня с купонными выплатами
         """
         return CouponDay(
             date=date.fromisoformat(data['date']),
@@ -533,8 +553,10 @@ class BondReport:
             month=data['month'],
             name=data['name'],
             is_current_month=data['is_current_month'],
-            total_amount=Decimal(str(data['total_amount'])),
+            total_amount=BondReport._parse_money(data['total_amount']),
             days=[cls._parse_coupon_day(day) for day in data['days']] if include_days else [],
-            paid_amount=Decimal(str(data['paid_amount'])) if 'paid_amount' in data else None,
-            remaining_amount=Decimal(str(data['remaining_amount'])) if 'remaining_amount' in data else None,
+            paid_amount=(BondReport._parse_money(data['paid_amount']) if 'paid_amount' in data else None),
+            remaining_amount=(
+                BondReport._parse_money(data['remaining_amount']) if 'remaining_amount' in data else None
+            ),
         )

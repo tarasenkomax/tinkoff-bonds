@@ -13,6 +13,7 @@ from bonds.schemas import (
     BondInfo,
     BondPortfolioInfo,
     CouponMonth,
+    MoneyAmount,
     _BondMetrics,
 )
 
@@ -98,6 +99,15 @@ def make_money():
         money.nano = nano
         money.currency = currency
         return money
+
+    return _make
+
+
+@pytest.fixture
+def make_money_amount():
+    """Фабрика MoneyAmount."""
+    def _make(amount: Decimal = Decimal('0'), currency: str = 'rub') -> MoneyAmount:
+        return MoneyAmount(amount=amount, currency=currency)
 
     return _make
 
@@ -223,43 +233,47 @@ def make_bond_info():
 
     :param name: название (по умолчанию генерируется)
     :param rating: рейтинг (по умолчанию генерируется)
-    :param portfolio_percent: доля облигации (строка, например "2.00%")
-    :param company_portfolio_percent: доля компании (строка или None)
+    :param portfolio_percent: доля облигации в процентах
+    :param company_portfolio_percent: доля компании в процентах или None
     """
     def _make(
         *,
         name: str | None = None,
         rating: str | None = None,
         maturity_date: str = '03.10.2040',
-        nominal: str = '1000.00 ₽',
+        nominal: MoneyAmount | None = None,
         amortization: str = '-',
         floater: str = '-',
-        buy_price: str = '900.00 ₽',
+        buy_price: MoneyAmount | None = None,
+        buy_price_in_bond_currency: MoneyAmount | None = None,
         quantity: int | None = None,
         coupons_per_year: int | None = None,
-        next_coupon_before_tax: str = '30.00 ₽',
-        next_coupon_after_tax: str = '26.10 ₽',
-        portfolio_percent: str = '2.50%',
-        company_portfolio_percent: str | None = None,
-        yield_to_maturity: str = '15.12% / 13.15%',
-        coupon_yield_before_tax: str = '14.22%',
-        coupon_yield_after_tax: str = '12.37%',
+        next_coupon_before_tax: MoneyAmount | None = None,
+        next_coupon_after_tax: MoneyAmount | None = None,
+        portfolio_percent: Decimal = Decimal('2.50'),
+        company_portfolio_percent: Decimal | None = None,
+        yield_to_maturity_before_tax: Decimal = Decimal('15.12'),
+        yield_to_maturity_after_tax: Decimal = Decimal('13.15'),
+        coupon_yield_before_tax: Decimal = Decimal('14.22'),
+        coupon_yield_after_tax: Decimal = Decimal('12.37'),
     ) -> BondInfo:
         return BondInfo(
             name=name or f'{fake.company()} БО-П{fake.random_int(1, 99):02d}',
             rating=rating or fake.random_element(elements=('AAA', 'AA+', 'A', 'BBB+', 'BBB-')),
             maturity_date=maturity_date,
-            nominal=nominal,
+            nominal=nominal or MoneyAmount(Decimal('1000.00'), 'rub'),
             amortization=amortization,
             floater=floater,
-            buy_price=buy_price,
+            buy_price=buy_price or MoneyAmount(Decimal('900.00'), 'rub'),
+            buy_price_in_bond_currency=buy_price_in_bond_currency,
             quantity=quantity or fake.random_int(1, 100),
             coupons_per_year=coupons_per_year or fake.random_int(1, 12),
-            next_coupon_before_tax=next_coupon_before_tax,
-            next_coupon_after_tax=next_coupon_after_tax,
+            next_coupon_before_tax=next_coupon_before_tax or MoneyAmount(Decimal('30.00'), 'rub'),
+            next_coupon_after_tax=next_coupon_after_tax or MoneyAmount(Decimal('26.10'), 'rub'),
             portfolio_percent=portfolio_percent,
             company_portfolio_percent=company_portfolio_percent,
-            yield_to_maturity=yield_to_maturity,
+            yield_to_maturity_before_tax=yield_to_maturity_before_tax,
+            yield_to_maturity_after_tax=yield_to_maturity_after_tax,
             coupon_yield_before_tax=coupon_yield_before_tax,
             coupon_yield_after_tax=coupon_yield_after_tax,
         )
@@ -289,17 +303,17 @@ def make_portfolio_info():
     ) -> BondPortfolioInfo:
         return BondPortfolioInfo(
             total_quantity=total_quantity,
-            total_invested=total_invested,
-            current_value=current_value,
+            total_invested=MoneyAmount(total_invested, 'rub'),
+            current_value=MoneyAmount(current_value, 'rub'),
             change_percent=change_percent,
             coupon_yield_before_tax=coupon_yield_before_tax,
             coupon_yield_after_tax=coupon_yield_after_tax,
             yield_to_maturity_before_tax=yield_to_maturity_before_tax,
             yield_to_maturity_after_tax=yield_to_maturity_after_tax,
-            annual_income_before_tax=annual_income_before_tax,
-            annual_income_after_tax=annual_income_after_tax,
-            monthly_income_before_tax=monthly_income_before_tax,
-            monthly_income_after_tax=monthly_income_after_tax,
+            annual_income_before_tax=MoneyAmount(annual_income_before_tax, 'rub'),
+            annual_income_after_tax=MoneyAmount(annual_income_after_tax, 'rub'),
+            monthly_income_before_tax=MoneyAmount(monthly_income_before_tax, 'rub'),
+            monthly_income_after_tax=MoneyAmount(monthly_income_after_tax, 'rub'),
         )
 
     return _make
@@ -370,10 +384,10 @@ def make_coupon_month():
             month=11,
             name='НОЯБРЬ',
             is_current_month=True,
-            total_amount=Decimal('1000.00'),
+            total_amount=MoneyAmount(Decimal('1000.00'), 'rub'),
             days=[],
-            paid_amount=Decimal('800.00'),
-            remaining_amount=remaining_amount,
+            paid_amount=MoneyAmount(Decimal('800.00'), 'rub'),
+            remaining_amount=MoneyAmount(remaining_amount, 'rub'),
         )
 
     return _make_coupon_month
