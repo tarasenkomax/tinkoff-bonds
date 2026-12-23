@@ -136,7 +136,6 @@ class CouponDay:
 
     date: date
     label: str
-    is_today: bool
     payments: list[CouponPayment]
 
     def to_dict(self) -> dict:
@@ -144,7 +143,6 @@ class CouponDay:
         return {
             'date': self.date.isoformat(),
             'label': self.label,
-            'is_today': self.is_today,
             'payments': [payment.to_dict() for payment in self.payments],
         }
 
@@ -156,7 +154,6 @@ class CouponMonth:
     year: int
     month: int
     name: str
-    is_current_month: bool
     total_amount: MoneyAmount
     days: list[CouponDay]
     paid_amount: MoneyAmount | None = None
@@ -168,18 +165,13 @@ class CouponMonth:
             'year': self.year,
             'month': self.month,
             'name': self.name,
-            'is_current_month': self.is_current_month,
             'total_amount': self.total_amount.to_dict(),
             'days': [day.to_dict() for day in self.days],
         }
 
-        if self.is_current_month:
-            data.update(
-                {
-                    'paid_amount': _serialize_field(self.paid_amount),
-                    'remaining_amount': _serialize_field(self.remaining_amount),
-                }
-            )
+        if self.paid_amount is not None or self.remaining_amount is not None:
+            data['paid_amount'] = _serialize_field(self.paid_amount)
+            data['remaining_amount'] = _serialize_field(self.remaining_amount)
 
         return data
 

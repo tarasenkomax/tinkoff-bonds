@@ -77,10 +77,11 @@ class BondReport:
         :param json_str: JSON-строка с данными купонного календаря
         """
         data = json.loads(json_str)
+        current_date = date.fromisoformat(data['current_date'])
 
         for month_data in data['months']:
             month = self._parse_coupon_month(month_data)
-            self._print_coupon_month(month)
+            self._print_coupon_month(month, current_date)
 
     def print_coupon_months_from_json(self, json_str: str) -> None:
         """
@@ -89,13 +90,14 @@ class BondReport:
         :param json_str: JSON-строка с данными купонного календаря
         """
         data = json.loads(json_str)
+        current_date = date.fromisoformat(data['current_date'])
 
         for month_data in data['months']:
             month = self._parse_coupon_month(
                 month_data,
                 include_days=False,
             )
-            self._print_coupon_month_summary(month)
+            self._print_coupon_month_summary(month, current_date)
 
         print()
 
@@ -124,14 +126,19 @@ class BondReport:
 
         return filepath
 
-    def _print_coupon_month_summary(self, month: CouponMonth) -> None:
+    @staticmethod
+    def _is_current_month(month: CouponMonth, current_date: date) -> bool:
+        """Проверить, является ли месяц текущим относительно даты календаря."""
+        return month.year == current_date.year and month.month == current_date.month
+
+    def _print_coupon_month_summary(self, month: CouponMonth, current_date: date) -> None:
         """Вывести сводку купонных выплат за один месяц."""
         month_title = f'{month.name} {month.year}'
 
         summary = (f'{month_title:<20}'
                    f'({self._format_calendar_money(month.total_amount, sign=True)})')
 
-        if month.is_current_month:
+        if self._is_current_month(month, current_date):
             paid_amount = month.paid_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
             remaining_amount = month.remaining_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
 
@@ -144,7 +151,7 @@ class BondReport:
 
         print(summary)
 
-    def _print_coupon_month(self, month: CouponMonth) -> None:
+    def _print_coupon_month(self, month: CouponMonth, current_date: date) -> None:
         """Вывести информацию о купонных выплатах за месяц."""
         month_title = f'{month.name} {month.year}'
         total_amount = month.total_amount
@@ -155,7 +162,7 @@ class BondReport:
             end='',
         )
 
-        if month.is_current_month:
+        if self._is_current_month(month, current_date):
             paid_amount = month.paid_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
             remaining_amount = month.remaining_amount or MoneyAmount(Decimal(0), month.total_amount.currency)
 
@@ -171,7 +178,7 @@ class BondReport:
         for day in month.days:
             label = day.label
 
-            if day.is_today:
+            if day.date == current_date:
                 label += ' (СЕГОДНЯ)'
 
             print(label)
@@ -530,7 +537,6 @@ class BondReport:
         return CouponDay(
             date=date.fromisoformat(data['date']),
             label=data['label'],
-            is_today=data['is_today'],
             payments=[cls._parse_coupon_payment(payment) for payment in data['payments']],
         )
 
@@ -552,7 +558,6 @@ class BondReport:
             year=data['year'],
             month=data['month'],
             name=data['name'],
-            is_current_month=data['is_current_month'],
             total_amount=BondReport._parse_money(data['total_amount']),
             days=[cls._parse_coupon_day(day) for day in data['days']] if include_days else [],
             paid_amount=(BondReport._parse_money(data['paid_amount']) if 'paid_amount' in data else None),

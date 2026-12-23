@@ -351,7 +351,6 @@ class BondService(MoneyFormatterMixin):
                     year=year,
                     month=month,
                     name=self.MONTHS[month - 1],
-                    is_current_month=True,
                     total_amount=MoneyAmount(total_amount, 'rub'),
                     days=days,
                     paid_amount=MoneyAmount(paid_amount, 'rub'),
@@ -362,7 +361,6 @@ class BondService(MoneyFormatterMixin):
                     year=year,
                     month=month,
                     name=self.MONTHS[month - 1],
-                    is_current_month=False,
                     total_amount=MoneyAmount(total_amount, 'rub'),
                     days=days,
                 )
@@ -408,7 +406,6 @@ class BondService(MoneyFormatterMixin):
                 CouponDay(
                     date=payment_date,
                     label=payment_date.strftime('%d.%m'),
-                    is_today=payment_date == today,
                     payments=payments,
                 ),
             )
@@ -421,7 +418,6 @@ class BondService(MoneyFormatterMixin):
                     CouponDay(
                         date=today,
                         label=today.strftime('%d.%m'),
-                        is_today=True,
                         payments=[],
                     ),
                 )

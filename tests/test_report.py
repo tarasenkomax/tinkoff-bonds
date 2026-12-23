@@ -294,7 +294,6 @@ class TestParseCouponDay:
 
         assert result.date == date(2026, 11, 19)
         assert result.label == '19.11'
-        assert result.is_today is True
         assert len(result.payments) == 2
         assert result.payments[0].bond_name == 'Легенда БО 002P-07'
         assert result.payments[1].bond_name == 'Селигдар 001Р-02'
@@ -330,7 +329,6 @@ class TestParseCouponMonth:
         assert result.year == 2026
         assert result.month == 11
         assert result.name == 'НОЯБРЬ'
-        assert result.is_current_month is True
         assert result.total_amount == MoneyAmount(Decimal('21264.19'), 'rub')
         assert result.paid_amount == MoneyAmount(Decimal('13989.92'), 'rub')
         assert result.remaining_amount == MoneyAmount(Decimal('7274.27'), 'rub')
@@ -411,7 +409,7 @@ class TestPrintCouponMonthSummary:
         """Остаток отображается только при положительном значении."""
         month = make_coupon_month(remaining_amount)
 
-        BondReport()._print_coupon_month_summary(month)
+        BondReport()._print_coupon_month_summary(month, date(2026, 11, 19))
 
         output = capsys.readouterr().out
 
@@ -445,7 +443,7 @@ class TestPrintCouponMonth:
         """Остаток отображается только при положительном значении."""
         month = make_coupon_month(remaining_amount)
 
-        BondReport()._print_coupon_month(month)
+        BondReport()._print_coupon_month(month, date(2026, 11, 19))
 
         output = capsys.readouterr().out
 

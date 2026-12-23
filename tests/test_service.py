@@ -978,7 +978,6 @@ class TestBuildMonthDays:
         assert len(result) == 1
         assert result[0].date == today
         assert result[0].label == '19.11'
-        assert result[0].is_today is True
         assert result[0].payments == []
 
     def test_does_not_add_today_for_another_month(self) -> None:
@@ -1261,14 +1260,12 @@ class TestCouponCalendarSerialization:
         day = CouponDay(
             date=date(2026, 11, 19),
             label='19.11',
-            is_today=True,
             payments=[],
         )
 
         assert day.to_dict() == {
             'date': '2026-11-19',
             'label': '19.11',
-            'is_today': True,
             'payments': [],
         }
 
@@ -1278,7 +1275,6 @@ class TestCouponCalendarSerialization:
             year=2026,
             month=11,
             name='НОЯБРЬ',
-            is_current_month=True,
             total_amount=MoneyAmount(Decimal('100'), 'rub'),
             days=[],
             paid_amount=MoneyAmount(Decimal('30'), 'rub'),
@@ -1289,6 +1285,7 @@ class TestCouponCalendarSerialization:
 
         assert result['paid_amount'] == {'amount': 30.0, 'currency': 'rub'}
         assert result['remaining_amount'] == {'amount': 70.0, 'currency': 'rub'}
+        assert 'is_current_month' not in result
 
     def test_does_not_serialize_paid_amounts_for_future_month(self) -> None:
         """Проверяет отсутствие полей фактических выплат у будущего месяца."""
@@ -1296,7 +1293,6 @@ class TestCouponCalendarSerialization:
             year=2026,
             month=12,
             name='ДЕКАБРЬ',
-            is_current_month=False,
             total_amount=MoneyAmount(Decimal('100'), 'rub'),
             days=[],
         )
@@ -1305,3 +1301,4 @@ class TestCouponCalendarSerialization:
 
         assert 'paid_amount' not in result
         assert 'remaining_amount' not in result
+        assert 'is_current_month' not in result
