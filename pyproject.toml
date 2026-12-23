@@ -126,3 +126,7 @@ init_typed = true
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+python_files = ["test_*.py"]
+filterwarnings = [
+    "ignore:.*figi is deprecated.*:DeprecationWarning",
+]
