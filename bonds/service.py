@@ -1,10 +1,9 @@
-from __future__ import annotations
-
 import calendar
 import json
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -24,8 +23,28 @@ from bonds.schemas import (
     CouponMonth,
     CouponPayment,
     MoneyAmount,
-    _BondMetrics,
 )
+
+
+@dataclass(frozen=True)
+class _BondMetrics:
+    """
+    Сырые метрики по одной облигации.
+
+    Считаются один раз в `BondService._collect_bond_metrics` и переиспользуются в
+    `BondService._get_bonds` и `BondService._get_portfolio_info`.
+    """
+
+    position: AggregatedBondPosition
+    bond: Bond
+    next_coupon: Decimal
+    ytm_before_tax: Decimal
+    ytm_after_tax: Decimal
+    coupon_yield_before_tax: Decimal
+    coupon_yield_after_tax: Decimal
+    annual_coupon_before_tax: Decimal
+    annual_coupon_after_tax: Decimal
+    next_coupon_currency: str = 'rub'
 
 
 class BondService:

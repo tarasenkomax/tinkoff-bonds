@@ -14,8 +14,8 @@ from bonds.schemas import (
     BondPortfolioInfo,
     CouponMonth,
     MoneyAmount,
-    _BondMetrics,
 )
+from bonds.service import _BondMetrics
 
 
 fake = Faker('ru_RU')

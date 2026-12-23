@@ -2,8 +2,6 @@ from dataclasses import dataclass, fields
 from datetime import date
 from decimal import Decimal
 
-from t_tech.invest.schemas import Bond
-
 
 def _serialize_field(value):
     """Преобразовать значение DTO в JSON-совместимый формат."""
@@ -90,27 +88,6 @@ class BondPortfolioInfo:
     def to_dict(self) -> dict:
         """Преобразовать DTO в словарь для JSON."""
         return {field.name: _serialize_field(getattr(self, field.name)) for field in fields(self)}
-
-
-@dataclass(frozen=True)
-class _BondMetrics:
-    """
-    Сырые метрики по одной облигации.
-
-    Считаются один раз в `BondService._collect_bond_metrics` и переиспользуются в
-    `BondService._get_bonds` и `BondService._get_portfolio_info`.
-    """
-
-    position: AggregatedBondPosition
-    bond: Bond
-    next_coupon: Decimal
-    ytm_before_tax: Decimal
-    ytm_after_tax: Decimal
-    coupon_yield_before_tax: Decimal
-    coupon_yield_after_tax: Decimal
-    annual_coupon_before_tax: Decimal
-    annual_coupon_after_tax: Decimal
-    next_coupon_currency: str = 'rub'
 
 
 @dataclass(frozen=True)
