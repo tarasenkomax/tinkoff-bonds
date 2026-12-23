@@ -6,23 +6,26 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Any
 from zoneinfo import ZoneInfo
 
-from t_tech.invest.schemas import Bond, OperationState, OperationType, PortfolioPosition
-
 from bonds.adapter import TinkoffInvestAdapter
-from bonds.money import get_money_currency, money_to_decimal, normalize_currency
+from bonds.models import (
+    AggregatedBondPosition,
+    BondCouponEvent,
+    BondInstrument,
+    BondPosition,
+    CouponOperation,
+    MoneyAmount,
+)
+from bonds.money import normalize_currency
 from bonds.ratings import get_rating
 from bonds.schemas import (
-    AggregatedBondPosition,
     BondInfo,
     BondPortfolioInfo,
     CouponCalendar,
     CouponDay,
     CouponMonth,
     CouponPayment,
-    MoneyAmount,
 )
 
 
@@ -36,7 +39,7 @@ class _BondMetrics:
     """
 
     position: AggregatedBondPosition
-    bond: Bond
+    bond: BondInstrument
     next_coupon: Decimal
     ytm_before_tax: Decimal
     ytm_after_tax: Decimal
@@ -158,12 +161,11 @@ class BondService:
         start_date: date,
         now: datetime,
         metrics: list[_BondMetrics],
-    ) -> list[Any]:
+    ) -> list[CouponOperation]:
         """
         Получить фактически выплаченные купоны за текущий месяц.
 
-        Учитываются только исполненные операции выплаты купонов
-        по облигациям, присутствующим в текущем портфеле.
+        Учитываются только операции по облигациям, присутствующим в текущем портфеле.
 
         :param start_date: первый день текущего месяца
         :param now: текущее время в московском часовом поясе
@@ -180,21 +182,16 @@ class BondService:
 
         portfolio_figis = {metric.position.figi for metric in metrics}
 
-        operations = self._adapter.get_all_operations(
+        operations = self._adapter.get_coupon_operations(
             from_date=start_datetime,
             to_date=end_datetime,
         )
 
-        return [
-            operation for operation in operations if (
-                operation.operation_type == OperationType.OPERATION_TYPE_COUPON
-                and operation.state == OperationState.OPERATION_STATE_EXECUTED and operation.figi in portfolio_figis
-            )
-        ]
+        return [operation for operation in operations if operation.figi in portfolio_figis]
 
     def _aggregate_paid_coupons(
         self,
-        operations: list[Any],
+        operations: list[CouponOperation],
     ) -> dict[str, Decimal]:
         """
         Сгруппировать фактически выплаченные купоны по FIGI.
@@ -208,16 +205,14 @@ class BondService:
 
         for operation in operations:
             payment = operation.payment
-            amount = money_to_decimal(payment)
-            currency = get_money_currency(payment)
-            paid_by_figi[operation.figi] += self._to_rub(amount, currency)
+            paid_by_figi[operation.figi] += self._to_rub(payment.amount, payment.currency)
 
         return dict(paid_by_figi)
 
     def _get_coupon_events(
         self,
         metrics: list[_BondMetrics],
-    ) -> dict[str, list[Any]]:
+    ) -> dict[str, list[BondCouponEvent]]:
         """
         Получить купонные события для всех облигаций портфеля.
 
@@ -229,7 +224,7 @@ class BondService:
         if not metrics:
             return {}
 
-        result: dict[str, list[Any]] = {}
+        result: dict[str, list[BondCouponEvent]] = {}
 
         with ThreadPoolExecutor(max_workers=self.MAX_WORKERS) as pool:
             events = pool.map(
@@ -245,7 +240,7 @@ class BondService:
     def _build_coupon_calendar(
         self,
         metrics: list[_BondMetrics],
-        coupon_events: dict[str, list[Any]],
+        coupon_events: dict[str, list[BondCouponEvent]],
         paid_by_figi: dict[str, Decimal],
         start_date: date,
         end_date: date,
@@ -282,8 +277,8 @@ class BondService:
                     valid_events,
                     key=lambda item: self._get_coupon_local_date(item.coupon_date),
             ):
-                coupon_before_tax = money_to_decimal(event.pay_one_bond)
-                coupon_currency = get_money_currency(event.pay_one_bond)
+                coupon_before_tax = event.pay_one_bond.amount
+                coupon_currency = event.pay_one_bond.currency
 
                 if coupon_before_tax > 0:
                     last_known_coupon = coupon_before_tax
@@ -657,11 +652,7 @@ class BondService:
         :return: список агрегированных позиций по облигациям
         """
 
-        portfolios = self._adapter.get_portfolios()
-
-        positions = [
-            position for portfolio in portfolios for position in portfolio.positions if self._is_bond(position)
-        ]
+        positions = self._adapter.get_bond_positions()
 
         return self._aggregate_positions(positions)
 
@@ -685,7 +676,7 @@ class BondService:
 
     def _aggregate_positions(
         self,
-        positions: list[PortfolioPosition],
+        positions: list[BondPosition],
     ) -> list[AggregatedBondPosition]:
         """
         Объединить позиции одной облигации со всех счетов.
@@ -698,7 +689,7 @@ class BondService:
         :return: список агрегированных позиций
         """
 
-        grouped: dict[str, list[PortfolioPosition]] = defaultdict(list)
+        grouped: dict[str, list[BondPosition]] = defaultdict(list)
 
         for position in positions:
             grouped[position.figi].append(position)
@@ -711,14 +702,14 @@ class BondService:
             total_current_value = Decimal(0)
 
             for position in figi_positions:
-                units = position.quantity.units
+                units = position.quantity
                 if units == 0:
                     continue
 
                 qty = Decimal(units)
                 total_quantity += units
-                total_invested += (money_to_decimal(position.average_position_price_fifo) * qty)
-                total_current_value += (money_to_decimal(position.current_price) * qty)
+                total_invested += (position.average_position_price * qty)
+                total_current_value += (position.current_price * qty)
 
             if total_quantity == 0:
                 continue
@@ -731,22 +722,11 @@ class BondService:
                     quantity=total_quantity,
                     average_position_price=total_invested / total_quantity_decimal,
                     current_price=total_current_value / total_quantity_decimal,
-                    currency=get_money_currency(figi_positions[0].average_position_price_fifo),
+                    currency=figi_positions[0].currency,
                 ),
             )
 
         return result
-
-    @staticmethod
-    def _is_bond(position: PortfolioPosition) -> bool:
-        """
-        Проверить, является ли позиция облигацией.
-
-        :param position: позиция портфеля
-        :return: `True`, если позиция — облигация
-        """
-
-        return position.instrument_type == 'bond'
 
     @staticmethod
     def _calculate_position_percent(
@@ -769,7 +749,7 @@ class BondService:
 
     def _calculate_yield_to_maturity(
         self,
-        bond: Bond,
+        bond: BondInstrument,
         position: AggregatedBondPosition,
         coupon: Decimal,
         after_tax: bool = False,
@@ -800,13 +780,10 @@ class BondService:
         if price <= 0:
             return Decimal(0)
 
-        nominal = self._to_rub(
-            money_to_decimal(bond.nominal),
-            get_money_currency(bond.nominal),
-        )
+        nominal = self._to_rub(bond.nominal.amount, bond.nominal.currency)
         coupon = self._to_rub(
             coupon,
-            coupon_currency if coupon_currency is not None else get_money_currency(bond.nominal),
+            coupon_currency if coupon_currency is not None else bond.nominal.currency,
         )
 
         if now is None:
@@ -827,7 +804,7 @@ class BondService:
 
     def _calculate_coupon_yield_before_tax(
         self,
-        bond: Bond,
+        bond: BondInstrument,
         position: AggregatedBondPosition,
         next_coupon: Decimal,
         next_coupon_currency: str | None = None,
@@ -849,7 +826,7 @@ class BondService:
 
         coupon = self._to_rub(
             next_coupon,
-            next_coupon_currency if next_coupon_currency is not None else get_money_currency(bond.nominal),
+            next_coupon_currency if next_coupon_currency is not None else bond.nominal.currency,
         )
         annual_coupon = coupon * Decimal(bond.coupon_quantity_per_year)
 
@@ -857,7 +834,7 @@ class BondService:
 
     def _calculate_coupon_yield_after_tax(
         self,
-        bond: Bond,
+        bond: BondInstrument,
         position: AggregatedBondPosition,
         next_coupon: Decimal,
         next_coupon_currency: str | None = None,
@@ -879,7 +856,7 @@ class BondService:
 
         coupon = self._to_rub(
             next_coupon,
-            next_coupon_currency if next_coupon_currency is not None else get_money_currency(bond.nominal),
+            next_coupon_currency if next_coupon_currency is not None else bond.nominal.currency,
         )
         annual_coupon = (self._calculate_coupon_after_tax(coupon) * Decimal(bond.coupon_quantity_per_year))
 
@@ -907,7 +884,7 @@ class BondService:
 
         coupon = min(upcoming, key=lambda item: item.coupon_date)
 
-        return money_to_decimal(coupon.pay_one_bond), get_money_currency(coupon.pay_one_bond)
+        return coupon.pay_one_bond.amount, coupon.pay_one_bond.currency
 
     def _get_rate_to_rub(self, currency: str | None) -> Decimal:
         """
@@ -1007,7 +984,7 @@ class BondService:
         """
         bond = metrics.bond
         position = metrics.position
-        bond_currency = get_money_currency(bond.nominal)
+        bond_currency = bond.nominal.currency
         buy_price = MoneyAmount(position.average_position_price, normalize_currency(position.currency))
         buy_price_in_bond_currency = None
 
@@ -1025,7 +1002,7 @@ class BondService:
             name=bond.name,
             rating=get_rating(bond.name),
             maturity_date=bond.maturity_date.date() if bond.maturity_date else None,
-            nominal=MoneyAmount(money_to_decimal(bond.nominal), bond_currency),
+            nominal=bond.nominal,
             amortization=bond.amortization_flag,
             floater=bond.floating_coupon_flag,
             buy_price=buy_price,

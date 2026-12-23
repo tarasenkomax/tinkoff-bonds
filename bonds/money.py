@@ -1,6 +1,5 @@
 from decimal import Decimal
-
-from t_tech.invest import MoneyValue
+from typing import Any
 
 
 NANO_DIVISOR = Decimal(1_000_000_000)
@@ -27,7 +26,7 @@ def normalize_currency(currency: str | None) -> str:
     return currency.lower()
 
 
-def get_money_currency(money: MoneyValue) -> str:
+def get_money_currency(money: Any) -> str:
     """
     Получить нормализованный код валюты из денежного значения.
 
@@ -49,7 +48,7 @@ def get_currency_symbol(currency: str | None) -> str:
     return CURRENCY_SYMBOLS.get(code, code.upper())
 
 
-def money_to_decimal(money: MoneyValue) -> Decimal:
+def money_to_decimal(money: Any) -> Decimal:
     """
     Конвертировать MoneyValue из SDK в Decimal.
 

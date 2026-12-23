@@ -2,6 +2,8 @@ from dataclasses import dataclass, fields
 from datetime import date
 from decimal import Decimal
 
+from bonds.models import MoneyAmount
+
 
 def _serialize_field(value):
     """Преобразовать значение DTO в JSON-совместимый формат."""
@@ -12,32 +14,6 @@ def _serialize_field(value):
     if isinstance(value, date):
         return value.isoformat()
     return value
-
-
-@dataclass(frozen=True)
-class MoneyAmount:
-    """Денежная сумма в указанной валюте."""
-
-    amount: Decimal
-    currency: str = 'rub'
-
-    def to_dict(self) -> dict:
-        """Преобразовать DTO в словарь для JSON."""
-        return {
-            'amount': float(self.amount),
-            'currency': self.currency,
-        }
-
-
-@dataclass(frozen=True)
-class AggregatedBondPosition:
-    """Агрегированная позиция по облигации со всех счетов."""
-
-    figi: str
-    quantity: int
-    average_position_price: Decimal
-    current_price: Decimal
-    currency: str = 'rub'
 
 
 @dataclass(frozen=True)

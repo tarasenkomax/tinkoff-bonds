@@ -3,10 +3,22 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from t_tech.invest import Client, InstrumentIdType
+from t_tech.invest import Client, InstrumentIdType, OperationState, OperationType
 
 from bonds.exceptions import CurrencyRateError, InvestAccountAccessError
-from bonds.money import NANO_DIVISOR, normalize_currency
+from bonds.models import (
+    BondCouponEvent,
+    BondInstrument,
+    BondPosition,
+    CouponOperation,
+    MoneyAmount,
+)
+from bonds.money import (
+    NANO_DIVISOR,
+    get_money_currency,
+    money_to_decimal,
+    normalize_currency,
+)
 
 
 class TinkoffInvestAdapter:
@@ -63,24 +75,43 @@ class TinkoffInvestAdapter:
                 f"Недоступны брокерские счета: {', '.join(sorted(unavailable_ids))}",
             )
 
-    def get_portfolios(self) -> list[Any]:
+    def get_bond_positions(self) -> list[BondPosition]:
         """
-        Вернуть портфели по всем брокерским счетам.
+        Вернуть позиции по облигациям со всех брокерских счетов.
 
-        Запросы выполняются параллельно (gRPC-канал SDK потокобезопасен).
+        Запросы портфелей выполняются параллельно (gRPC-канал SDK потокобезопасен).
 
-        :return: список портфелей в порядке `self._account_ids`
+        :return: список позиций по облигациям
         """
-
         if not self._account_ids:
             return []
 
         if len(self._account_ids) == 1:
-            return [self._get_portfolio(self._account_ids[0])]
+            portfolios = [self._get_portfolio(self._account_ids[0])]
+        else:
+            workers = min(self._max_workers, len(self._account_ids))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                portfolios = list(pool.map(self._get_portfolio, self._account_ids))
 
-        workers = min(self._max_workers, len(self._account_ids))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            return list(pool.map(self._get_portfolio, self._account_ids))
+        positions: list[BondPosition] = []
+
+        for portfolio in portfolios:
+            for position in portfolio.positions:
+                if position.instrument_type != 'bond':
+                    continue
+
+                price = position.average_position_price_fifo
+                positions.append(
+                    BondPosition(
+                        figi=position.figi,
+                        quantity=position.quantity.units,
+                        average_position_price=money_to_decimal(price),
+                        current_price=money_to_decimal(position.current_price),
+                        currency=get_money_currency(price),
+                    ),
+                )
+
+        return positions
 
     def _get_portfolio(self, account_id: str) -> Any:
         """
@@ -91,12 +122,12 @@ class TinkoffInvestAdapter:
         """
         return self._client.operations.get_portfolio(account_id=account_id)
 
-    def get_bond_by_figi(self, figi: str) -> Any:
+    def get_bond_by_figi(self, figi: str) -> BondInstrument | None:
         """
         Получить информацию об облигации по FIGI.
 
         :param figi: FIGI инструмента
-        :return: информация об облигации из SDK
+        :return: информация об облигации или `None`
         """
 
         if self._cache_bonds:
@@ -109,17 +140,32 @@ class TinkoffInvestAdapter:
             id=figi,
         ).instrument
 
+        if instrument is None:
+            return None
+
+        bond = BondInstrument(
+            name=instrument.name,
+            nominal=MoneyAmount(
+                amount=money_to_decimal(instrument.nominal),
+                currency=get_money_currency(instrument.nominal),
+            ),
+            maturity_date=instrument.maturity_date or None,
+            coupon_quantity_per_year=instrument.coupon_quantity_per_year,
+            floating_coupon_flag=instrument.floating_coupon_flag,
+            amortization_flag=instrument.amortization_flag,
+        )
+
         if self._cache_bonds:
-            self._bond_cache[figi] = instrument
+            self._bond_cache[figi] = bond
 
-        return instrument
+        return bond
 
-    def get_bond_coupons(self, figi: str) -> list[Any]:
+    def get_bond_coupons(self, figi: str) -> list[BondCouponEvent]:
         """
         Вернуть список купонов облигации.
 
         :param figi: FIGI облигации
-        :return: список купонных выплат
+        :return: список купонных событий
         """
         if self._cache_bonds:
             cached = self._coupons_cache.get(figi)
@@ -127,7 +173,15 @@ class TinkoffInvestAdapter:
                 return cached
 
         response = self._client.instruments.get_bond_coupons(figi=figi)
-        events = response.events
+        events = [
+            BondCouponEvent(
+                coupon_date=event.coupon_date,
+                pay_one_bond=MoneyAmount(
+                    amount=money_to_decimal(event.pay_one_bond),
+                    currency=get_money_currency(event.pay_one_bond),
+                ),
+            ) for event in response.events
+        ]
 
         if self._cache_bonds:
             self._coupons_cache[figi] = events
@@ -167,48 +221,37 @@ class TinkoffInvestAdapter:
 
         return rate
 
-    def get_operations(
-        self,
-        account_id: str,
-        from_date: datetime,
-        to_date: datetime,
-    ) -> list[Any]:
-        """
-        Получить операции по брокерскому счёту за указанный период.
-
-        :param account_id: идентификатор брокерского счёта
-        :param from_date: начало периода
-        :param to_date: конец периода
-        :return: список операций
-        """
-        response = self._client.operations.get_operations(
-            account_id=account_id,
-            from_=from_date,
-            to=to_date,
-        )
-        return response.operations
-
-    def get_all_operations(
+    def get_coupon_operations(
         self,
         from_date: datetime,
         to_date: datetime,
-    ) -> list[Any]:
+    ) -> list[CouponOperation]:
         """
-        Получить операции по всем брокерским счетам за указанный период.
+        Получить исполненные операции выплаты купонов за указанный период.
 
         :param from_date: начало периода
         :param to_date: конец периода
-        :return: общий список операций
+        :return: список купонных операций по всем счетам
         """
-        operations = []
+        operations: list[CouponOperation] = []
 
         for account_id in self._account_ids:
-            operations.extend(
-                self.get_operations(
-                    account_id=account_id,
-                    from_date=from_date,
-                    to_date=to_date,
-                ),
+            response = self._client.operations.get_operations(
+                account_id=account_id,
+                from_=from_date,
+                to=to_date,
             )
+            for operation in response.operations:
+                if (operation.operation_type == OperationType.OPERATION_TYPE_COUPON
+                        and operation.state == OperationState.OPERATION_STATE_EXECUTED):
+                    operations.append(
+                        CouponOperation(
+                            figi=operation.figi,
+                            payment=MoneyAmount(
+                                amount=money_to_decimal(operation.payment),
+                                currency=get_money_currency(operation.payment),
+                            ),
+                        ),
+                    )
 
         return operations

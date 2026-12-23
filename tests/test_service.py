@@ -1,13 +1,12 @@
 import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from freezegun import freeze_time
-from t_tech.invest import OperationState, OperationType
 
+from bonds.models import BondCouponEvent, CouponOperation
 from bonds.schemas import CouponDay, CouponMonth, CouponPayment, MoneyAmount
 from bonds.service import BondService
 
@@ -37,7 +36,7 @@ class TestAggregatePositions:
         assert len(result) == 1
         agg = result[0]
         assert agg.figi == position.figi
-        assert agg.quantity == position.quantity.units
+        assert agg.quantity == position.quantity
         assert agg.average_position_price == Decimal('900')
         assert agg.current_price == Decimal('950')
 
@@ -162,7 +161,6 @@ class TestCalculateYieldToMaturity:
     ) -> None:
         """Без даты погашения YTM не рассчитывается и равен нулю."""
         bond = make_bond(maturity_date=None)
-        bond.maturity_date = None
         position = make_aggregated_position()
         service = BondService(make_adapter_mock())
 
@@ -455,12 +453,12 @@ class TestGetNextCoupon:
         assert service._get_next_coupon('FIGI1') == (Decimal('7'), 'rub')
 
     @freeze_time('2025-06-15 12:00:00')
-    def test_includes_coupon_right_now(self, make_adapter_mock, make_money) -> None:
+    def test_includes_coupon_right_now(self, make_adapter_mock) -> None:
         """Купон ровно «сейчас» включается в выбор."""
         now = datetime.now(timezone.utc)
-        coupon = SimpleNamespace(
+        coupon = BondCouponEvent(
             coupon_date=now,
-            pay_one_bond=make_money(units=5, currency='rub'),
+            pay_one_bond=MoneyAmount(Decimal('5'), 'rub'),
         )
         adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': [coupon]})
         service = BondService(adapter)
@@ -468,12 +466,12 @@ class TestGetNextCoupon:
         assert service._get_next_coupon('FIGI1') == (Decimal('5'), 'rub')
 
     @freeze_time('2025-06-15 12:00:00')
-    def test_includes_coupon_on_horizon_boundary(self, make_adapter_mock, make_money) -> None:
+    def test_includes_coupon_on_horizon_boundary(self, make_adapter_mock) -> None:
         """Купон на границе now + 366 дней включается в выбор."""
         now = datetime.now(timezone.utc)
-        coupon = SimpleNamespace(
+        coupon = BondCouponEvent(
             coupon_date=now + timedelta(days=366),
-            pay_one_bond=make_money(units=5, currency='rub'),
+            pay_one_bond=MoneyAmount(Decimal('5'), 'rub'),
         )
         adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': [coupon]})
         service = BondService(adapter)
@@ -542,7 +540,7 @@ class TestGetBonds:
 
         assert len(result) == 1
         assert result[0].name == bond.name
-        assert result[0].quantity == position.quantity.units
+        assert result[0].quantity == position.quantity
         assert result[0].buy_price == MoneyAmount(Decimal('900'), 'rub')
 
     def test_cny_nominal_and_coupon_shown_in_yuan(
@@ -917,7 +915,7 @@ class TestCollectBondMetricsCache:
         # Второй вызов
         service._collect_bond_metrics()
 
-        adapter.get_portfolios.assert_called_once()
+        adapter.get_bond_positions.assert_called_once()
         adapter.get_bond_by_figi.assert_called_once()
 
 
@@ -994,7 +992,6 @@ class TestGetCouponCalendarJson:
         make_position,
         make_bond,
         make_coupon,
-        make_money,
     ) -> None:
         """Проверяет current_date, месяцы, выплаты и фактические суммы календаря."""
         position = make_position(quantity_units=2)
@@ -1004,15 +1001,13 @@ class TestGetCouponCalendarJson:
             pay_one_bond_units=30,
             coupon_date=datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
         )
-        coupon_event = SimpleNamespace(
+        coupon_event = BondCouponEvent(
             coupon_date=datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
-            pay_one_bond=make_money(units=10, currency='rub'),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'rub'),
         )
-        operation = MagicMock(
-            operation_type=OperationType.OPERATION_TYPE_COUPON,
-            state=OperationState.OPERATION_STATE_EXECUTED,
+        operation = CouponOperation(
             figi=position.figi,
-            payment=make_money(units=5, currency='rub'),
+            payment=MoneyAmount(Decimal('5'), 'rub'),
         )
         adapter = make_adapter_mock(
             portfolios=[portfolio],
@@ -1074,41 +1069,21 @@ class TestGetCalendarEndDate:
 
 class TestGetCurrentMonthCouponOperations:
     """Тесты получения фактически выплаченных купонов."""
-    def test_returns_only_executed_coupon_operations_for_portfolio_bonds(
+    def test_returns_only_operations_for_portfolio_bonds(
         self,
         make_adapter_mock,
         make_coupon_metric,
     ) -> None:
-        """Проверяет фильтрацию операций по типу, статусу и FIGI."""
-        coupon_operation = MagicMock(
-            operation_type=OperationType.OPERATION_TYPE_COUPON,
-            state=OperationState.OPERATION_STATE_EXECUTED,
+        """Сервис оставляет операции только по облигациям текущего портфеля."""
+        portfolio_operation = CouponOperation(
             figi='figi-1',
+            payment=MoneyAmount(Decimal('10'), 'rub'),
         )
-        non_coupon_operation = MagicMock(
-            operation_type=OperationType.OPERATION_TYPE_BUY,
-            state=OperationState.OPERATION_STATE_EXECUTED,
-            figi='figi-1',
-        )
-        unexecuted_operation = MagicMock(
-            operation_type=OperationType.OPERATION_TYPE_COUPON,
-            state=OperationState.OPERATION_STATE_PROGRESS,
-            figi='figi-1',
-        )
-        foreign_bond_operation = MagicMock(
-            operation_type=OperationType.OPERATION_TYPE_COUPON,
-            state=OperationState.OPERATION_STATE_EXECUTED,
+        foreign_bond_operation = CouponOperation(
             figi='figi-2',
+            payment=MoneyAmount(Decimal('20'), 'rub'),
         )
-
-        operations = [
-            coupon_operation,
-            non_coupon_operation,
-            unexecuted_operation,
-            foreign_bond_operation,
-        ]
-
-        adapter = make_adapter_mock(operations=operations)
+        adapter = make_adapter_mock(operations=[portfolio_operation, foreign_bond_operation])
         service = BondService(adapter)
 
         start_date = date(2026, 11, 1)
@@ -1121,7 +1096,7 @@ class TestGetCurrentMonthCouponOperations:
             metrics=metrics,
         )
 
-        assert result == [coupon_operation]
+        assert result == [portfolio_operation]
 
     def test_requests_operations_for_correct_period(
         self,
@@ -1141,7 +1116,7 @@ class TestGetCurrentMonthCouponOperations:
             metrics=[make_coupon_metric()],
         )
 
-        adapter.get_all_operations.assert_called_once_with(
+        adapter.get_coupon_operations.assert_called_once_with(
             from_date=datetime(2026, 10, 31, 21, 0, tzinfo=timezone.utc),
             to_date=datetime(2026, 11, 19, 9, 0, tzinfo=timezone.utc),
         )
@@ -1149,14 +1124,14 @@ class TestGetCurrentMonthCouponOperations:
 
 class TestAggregatePaidCoupons:
     """Тесты группировки фактически выплаченных купонов."""
-    def test_aggregates_payments_by_figi(self, make_money) -> None:
+    def test_aggregates_payments_by_figi(self) -> None:
         """Проверяет суммирование выплат по каждой облигации."""
         service = BondService(MagicMock())
 
         operations = [
-            MagicMock(figi='figi-1', payment=make_money(units=100)),
-            MagicMock(figi='figi-1', payment=make_money(units=50)),
-            MagicMock(figi='figi-2', payment=make_money(units=200)),
+            CouponOperation(figi='figi-1', payment=MoneyAmount(Decimal('100'), 'rub')),
+            CouponOperation(figi='figi-1', payment=MoneyAmount(Decimal('50'), 'rub')),
+            CouponOperation(figi='figi-2', payment=MoneyAmount(Decimal('200'), 'rub')),
         ]
 
         result = service._aggregate_paid_coupons(operations)
@@ -1166,29 +1141,29 @@ class TestAggregatePaidCoupons:
             'figi-2': Decimal('200'),
         }
 
-    def test_converts_cny_payments_to_rub(self, make_money) -> None:
+    def test_converts_cny_payments_to_rub(self) -> None:
         """Фактически выплаченные купоны в юанях приводятся к рублям."""
         adapter = MagicMock()
         adapter.get_currency_rate.return_value = Decimal('12')
         service = BondService(adapter)
 
         operations = [
-            MagicMock(figi='figi-1', payment=make_money(units=10, currency='cny')),
+            CouponOperation(figi='figi-1', payment=MoneyAmount(Decimal('10'), 'cny')),
         ]
 
         result = service._aggregate_paid_coupons(operations)
 
         assert result == {'figi-1': Decimal('120')}
 
-    def test_converts_mixed_rub_and_cny_payments(self, make_money) -> None:
+    def test_converts_mixed_rub_and_cny_payments(self) -> None:
         """Смешанные операции в рублях и юанях приводятся к рублям."""
         adapter = MagicMock()
         adapter.get_currency_rate.return_value = Decimal('12')
         service = BondService(adapter)
 
         operations = [
-            MagicMock(figi='figi-rub', payment=make_money(units=50, currency='rub')),
-            MagicMock(figi='figi-cny', payment=make_money(units=5, currency='cny')),
+            CouponOperation(figi='figi-rub', payment=MoneyAmount(Decimal('50'), 'rub')),
+            CouponOperation(figi='figi-cny', payment=MoneyAmount(Decimal('5'), 'cny')),
         ]
 
         result = service._aggregate_paid_coupons(operations)
@@ -1374,9 +1349,9 @@ class TestBuildCouponCalendar:
         metric = make_coupon_metric()
 
         coupon_date = datetime(2026, 12, 15, tzinfo=BondService.MOSCOW_TZ)
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=coupon_date,
-            pay_one_bond=SimpleNamespace(units=10, nano=0),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'rub'),
         )
 
         result = service._build_coupon_calendar(
@@ -1412,9 +1387,9 @@ class TestBuildCouponCalendar:
             nominal_currency='cny',
         )
 
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=datetime(2026, 12, 15, tzinfo=BondService.MOSCOW_TZ),
-            pay_one_bond=SimpleNamespace(units=10, nano=0, currency='cny'),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'cny'),
         )
 
         result = service._build_coupon_calendar(
@@ -1455,13 +1430,13 @@ class TestBuildCouponCalendar:
             nominal_currency='cny',
         )
         coupon_date = datetime(2026, 12, 15, tzinfo=BondService.MOSCOW_TZ)
-        rub_event = SimpleNamespace(
+        rub_event = BondCouponEvent(
             coupon_date=coupon_date,
-            pay_one_bond=SimpleNamespace(units=10, nano=0, currency='rub'),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'rub'),
         )
-        cny_event = SimpleNamespace(
+        cny_event = BondCouponEvent(
             coupon_date=coupon_date,
-            pay_one_bond=SimpleNamespace(units=1, nano=0, currency='cny'),
+            pay_one_bond=MoneyAmount(Decimal('1'), 'cny'),
         )
 
         result = service._build_coupon_calendar(
@@ -1485,7 +1460,6 @@ class TestBuildCouponCalendar:
     def test_cny_paid_coupons_reduce_remaining_in_rub(
         self,
         make_coupon_metric,
-        make_money,
     ) -> None:
         """Фактическая выплата купона в юанях пересчитывается в рубли в остатке месяца."""
         adapter = MagicMock()
@@ -1499,12 +1473,12 @@ class TestBuildCouponCalendar:
             nominal_currency='cny',
         )
         coupon_date = datetime(2026, 11, 25, tzinfo=BondService.MOSCOW_TZ)
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=coupon_date,
-            pay_one_bond=SimpleNamespace(units=1, nano=0, currency='cny'),
+            pay_one_bond=MoneyAmount(Decimal('1'), 'cny'),
         )
         operations = [
-            MagicMock(figi='figi-cny', payment=make_money(units=5, currency='cny')),
+            CouponOperation(figi='figi-cny', payment=MoneyAmount(Decimal('5'), 'cny')),
         ]
         paid_by_figi = service._aggregate_paid_coupons(operations)
 
@@ -1533,9 +1507,9 @@ class TestBuildCouponCalendar:
             nominal_currency='cny',
             floating_coupon_flag=True,
         )
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=datetime(2026, 12, 15, tzinfo=BondService.MOSCOW_TZ),
-            pay_one_bond=SimpleNamespace(units=0, nano=0, currency='rub'),
+            pay_one_bond=MoneyAmount(Decimal(0), 'rub'),
         )
 
         result = service._build_coupon_calendar(
@@ -1563,14 +1537,14 @@ class TestBuildCouponCalendar:
             floating_coupon_flag=True,
         )
 
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=datetime(
                 2026,
                 12,
                 15,
                 tzinfo=BondService.MOSCOW_TZ,
             ),
-            pay_one_bond=SimpleNamespace(units=0, nano=0),
+            pay_one_bond=MoneyAmount(Decimal(0), 'rub'),
         )
 
         result = service._build_coupon_calendar(
@@ -1592,9 +1566,9 @@ class TestBuildCouponCalendar:
         service = BondService(MagicMock())
         metric = make_coupon_metric()
 
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=None,
-            pay_one_bond=SimpleNamespace(units=10, nano=0),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'rub'),
         )
 
         result = service._build_coupon_calendar(
@@ -1613,14 +1587,14 @@ class TestBuildCouponCalendar:
         service = BondService(MagicMock())
         metric = make_coupon_metric()
 
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=datetime(
                 2026,
                 11,
                 25,
                 tzinfo=BondService.MOSCOW_TZ,
             ),
-            pay_one_bond=SimpleNamespace(units=10, nano=0),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'rub'),
         )
 
         result = service._build_coupon_calendar(
@@ -1643,14 +1617,14 @@ class TestBuildCouponCalendar:
         service = BondService(MagicMock())
         metric = make_coupon_metric()
 
-        event = SimpleNamespace(
+        event = BondCouponEvent(
             coupon_date=datetime(
                 2027,
                 11,
                 15,
                 tzinfo=BondService.MOSCOW_TZ,
             ),
-            pay_one_bond=SimpleNamespace(units=10, nano=0),
+            pay_one_bond=MoneyAmount(Decimal('10'), 'rub'),
         )
 
         result = service._build_coupon_calendar(
