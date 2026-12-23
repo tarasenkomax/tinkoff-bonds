@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 from t_tech.invest import OperationState, OperationType
 
-from bonds.schemas import CouponDay, CouponMonth, CouponPayment
+from bonds.schemas import CouponDay, CouponMonth, CouponPayment, MoneyAmount
 from bonds.service import BondService
 
 
@@ -400,7 +400,7 @@ class TestGetBonds:
         assert len(result) == 1
         assert result[0].name == bond.name
         assert result[0].quantity == position.quantity.units
-        assert result[0].buy_price == '900.00 ₽'
+        assert result[0].buy_price == MoneyAmount(Decimal('900'), 'rub')
 
     def test_cny_nominal_and_coupon_shown_in_yuan(
         self,
@@ -432,10 +432,11 @@ class TestGetBonds:
 
         result = service._get_bonds()
 
-        assert result[0].nominal == '100.00 ¥'
-        assert result[0].buy_price == '1047.00 ₽ (87.25 ¥)'
-        assert result[0].next_coupon_before_tax == '1.00 ¥'
-        assert result[0].next_coupon_after_tax == '0.87 ¥'
+        assert result[0].nominal == MoneyAmount(Decimal('100'), 'cny')
+        assert result[0].buy_price == MoneyAmount(Decimal('1047'), 'rub')
+        assert result[0].buy_price_in_bond_currency == MoneyAmount(Decimal('87.25'), 'cny')
+        assert result[0].next_coupon_before_tax == MoneyAmount(Decimal('1'), 'cny')
+        assert result[0].next_coupon_after_tax == MoneyAmount(Decimal('0.87'), 'cny')
 
     def test_company_percent_assigned(
         self,
@@ -470,8 +471,8 @@ class TestGetBonds:
         bonds = service._get_bonds()
 
         # Общее количество = 30. Доля компании = 30/30 = 100%
-        assert bonds[0].company_portfolio_percent == '100.00%'
-        assert bonds[1].company_portfolio_percent == '100.00%'
+        assert bonds[0].company_portfolio_percent == Decimal('100')
+        assert bonds[1].company_portfolio_percent == Decimal('100')
 
 
 class TestGetPortfolioInfo:
@@ -483,12 +484,12 @@ class TestGetPortfolioInfo:
         info = service._get_portfolio_info()
 
         assert info.total_quantity == 0
-        assert info.total_invested == Decimal(0)
-        assert info.current_value == Decimal(0)
+        assert info.total_invested == MoneyAmount(Decimal(0), 'rub')
+        assert info.current_value == MoneyAmount(Decimal(0), 'rub')
         assert info.change_percent == Decimal(0)
         assert info.coupon_yield_before_tax == Decimal(0)
-        assert info.annual_income_before_tax == Decimal(0)
-        assert info.monthly_income_before_tax == Decimal(0)
+        assert info.annual_income_before_tax == MoneyAmount(Decimal(0), 'rub')
+        assert info.monthly_income_before_tax == MoneyAmount(Decimal(0), 'rub')
 
     def test_annual_and_monthly_income(
         self,
@@ -518,10 +519,10 @@ class TestGetPortfolioInfo:
 
         info = service._get_portfolio_info()
 
-        assert info.annual_income_before_tax == Decimal('600')
-        assert info.monthly_income_before_tax == Decimal('50')
-        assert info.annual_income_after_tax < info.annual_income_before_tax
-        assert info.monthly_income_after_tax == info.annual_income_after_tax / Decimal(12)
+        assert info.annual_income_before_tax == MoneyAmount(Decimal('600'), 'rub')
+        assert info.monthly_income_before_tax == MoneyAmount(Decimal('50'), 'rub')
+        assert info.annual_income_after_tax.amount < info.annual_income_before_tax.amount
+        assert info.monthly_income_after_tax.amount == info.annual_income_after_tax.amount / Decimal(12)
 
     def test_annual_income_converts_cny_coupons(
         self,
@@ -554,7 +555,7 @@ class TestGetPortfolioInfo:
         info = service._get_portfolio_info()
 
         # 1 CNY * 12 RUB/CNY * 12 выплат * 10 облигаций = 1440 RUB
-        assert info.annual_income_before_tax == Decimal('1440')
+        assert info.annual_income_before_tax == MoneyAmount(Decimal('1440'), 'rub')
 
     def test_totals(
         self,
@@ -584,8 +585,8 @@ class TestGetPortfolioInfo:
         info = service._get_portfolio_info()
 
         assert info.total_quantity == 10
-        assert info.total_invested == Decimal('9000')  # 900 * 10
-        assert info.current_value == Decimal('9500')  # 950 * 10
+        assert info.total_invested == MoneyAmount(Decimal('9000'), 'rub')  # 900 * 10
+        assert info.current_value == MoneyAmount(Decimal('9500'), 'rub')  # 950 * 10
         assert info.change_percent == pytest.approx(Decimal('5.55'), rel=Decimal('0.01'))
 
 
@@ -644,7 +645,7 @@ class TestCalculateCompanyShares:
             total_bonds_quantity=100,
         )
 
-        assert shares['РОЛЬФ'] == '25.00%'
+        assert shares['РОЛЬФ'] == Decimal('25')
 
 
 class TestCollectBondMetricsCache:
@@ -718,7 +719,7 @@ class TestGetPortfolioJson:
         make_bond,
         make_coupon,
     ) -> None:
-        """Проверяем, что Decimal конвертируется в числа, а не строки."""
+        """Проверяем, что деньги и проценты сериализуются в числа, а не строки."""
         position = make_position()
         portfolio = make_portfolio(position)
         bond = make_bond()
@@ -734,8 +735,12 @@ class TestGetPortfolioJson:
         json_str = service.get_portfolio_json()
         data = json.loads(json_str)
 
-        assert isinstance(data['portfolio_info']['total_invested'], (int, float))
+        assert isinstance(data['portfolio_info']['total_invested'], dict)
+        assert isinstance(data['portfolio_info']['total_invested']['amount'], (int, float))
+        assert data['portfolio_info']['total_invested']['currency'] == 'rub'
         assert isinstance(data['portfolio_info']['change_percent'], (int, float))
+        assert isinstance(data['bonds'][0]['nominal'], dict)
+        assert isinstance(data['bonds'][0]['portfolio_percent'], (int, float))
 
 
 class TestGetCalendarEndDate:
@@ -999,14 +1004,14 @@ class TestBuildMonthDays:
             CouponPayment(
                 bond_name='ТГК-14 001Р-02',
                 quantity=1,
-                coupon_per_bond=Decimal('10'),
-                total_amount=Decimal('10'),
+                coupon_per_bond=MoneyAmount(Decimal('10'), 'rub'),
+                total_amount=MoneyAmount(Decimal('10'), 'rub'),
             ),
             CouponPayment(
                 bond_name='ОФЗ 26254',
                 quantity=1,
-                coupon_per_bond=Decimal('10'),
-                total_amount=Decimal('10'),
+                coupon_per_bond=MoneyAmount(Decimal('10'), 'rub'),
+                total_amount=MoneyAmount(Decimal('10'), 'rub'),
             ),
         ]
 
@@ -1064,15 +1069,14 @@ class TestBuildCouponCalendar:
 
         assert december.year == 2026
         assert december.month == 12
-        assert december.total_amount == Decimal('17.40')
+        assert december.total_amount == MoneyAmount(Decimal('17.40'), 'rub')
 
         payment = december.days[0].payments[0]
 
         assert payment.bond_name == 'Тестовая облигация'
         assert payment.quantity == 2
-        assert payment.coupon_per_bond == Decimal('8.70')
-        assert payment.total_amount == Decimal('17.40')
-        assert payment.currency == 'rub'
+        assert payment.coupon_per_bond == MoneyAmount(Decimal('8.70'), 'rub')
+        assert payment.total_amount == MoneyAmount(Decimal('17.40'), 'rub')
 
     def test_converts_cny_payments_for_month_total(self, make_coupon_metric) -> None:
         """Купон в юанях остаётся в юанях в выплате, а итог месяца считается в рублях."""
@@ -1102,10 +1106,9 @@ class TestBuildCouponCalendar:
         december = result[1]
         payment = december.days[0].payments[0]
 
-        assert payment.coupon_per_bond == Decimal('8.70')
-        assert payment.total_amount == Decimal('17.40')
-        assert payment.currency == 'cny'
-        assert december.total_amount == Decimal('208.80')
+        assert payment.coupon_per_bond == MoneyAmount(Decimal('8.70'), 'cny')
+        assert payment.total_amount == MoneyAmount(Decimal('17.40'), 'cny')
+        assert december.total_amount == MoneyAmount(Decimal('208.80'), 'rub')
 
     def test_uses_last_known_coupon_for_floating_bond(self, make_coupon_metric) -> None:
         """Проверяет использование последнего известного купона флоатера."""
@@ -1137,8 +1140,8 @@ class TestBuildCouponCalendar:
 
         payment = result[1].days[0].payments[0]
 
-        assert payment.coupon_per_bond == Decimal('13.05')
-        assert payment.total_amount == Decimal('26.10')
+        assert payment.coupon_per_bond == MoneyAmount(Decimal('13.05'), 'rub')
+        assert payment.total_amount == MoneyAmount(Decimal('26.10'), 'rub')
 
     def test_ignores_events_without_coupon_date(self, make_coupon_metric) -> None:
         """Проверяет пропуск событий без даты купона."""
@@ -1159,7 +1162,7 @@ class TestBuildCouponCalendar:
             today=date(2026, 11, 19),
         )
 
-        assert all(month.total_amount == Decimal('0') for month in result)
+        assert all(month.total_amount == MoneyAmount(Decimal('0'), 'rub') for month in result)
 
     def test_calculates_paid_and_remaining_amount_for_current_month(self, make_coupon_metric) -> None:
         """Проверяет расчёт выплаченной и оставшейся суммы текущего месяца."""
@@ -1187,9 +1190,9 @@ class TestBuildCouponCalendar:
 
         current_month = result[0]
 
-        assert current_month.total_amount == Decimal('17.40')
-        assert current_month.paid_amount == Decimal('5')
-        assert current_month.remaining_amount == Decimal('12.40')
+        assert current_month.total_amount == MoneyAmount(Decimal('17.40'), 'rub')
+        assert current_month.paid_amount == MoneyAmount(Decimal('5'), 'rub')
+        assert current_month.remaining_amount == MoneyAmount(Decimal('12.40'), 'rub')
 
     def test_does_not_include_events_outside_calendar_period(self, make_coupon_metric) -> None:
         """Проверяет исключение купонных событий за пределами календаря."""
@@ -1215,7 +1218,7 @@ class TestBuildCouponCalendar:
             today=date(2026, 11, 19),
         )
 
-        assert all(month.total_amount == Decimal('0') for month in result)
+        assert all(month.total_amount == MoneyAmount(Decimal('0'), 'rub') for month in result)
 
 
 class TestCouponCalendarSerialization:
@@ -1225,16 +1228,21 @@ class TestCouponCalendarSerialization:
         payment = CouponPayment(
             bond_name='Тестовая облигация',
             quantity=2,
-            coupon_per_bond=Decimal('8.70'),
-            total_amount=Decimal('17.40'),
+            coupon_per_bond=MoneyAmount(Decimal('8.70'), 'rub'),
+            total_amount=MoneyAmount(Decimal('17.40'), 'rub'),
         )
 
         assert payment.to_dict() == {
             'bond_name': 'Тестовая облигация',
             'quantity': 2,
-            'coupon_per_bond': '8.70',
-            'total_amount': '17.40',
-            'currency': 'rub',
+            'coupon_per_bond': {
+                'amount': 8.7,
+                'currency': 'rub'
+            },
+            'total_amount': {
+                'amount': 17.4,
+                'currency': 'rub'
+            },
         }
 
     def test_serializes_coupon_payment_currency(self) -> None:
@@ -1242,12 +1250,11 @@ class TestCouponCalendarSerialization:
         payment = CouponPayment(
             bond_name='Полипласт П02-БО-08',
             quantity=7,
-            coupon_per_bond=Decimal('1.00'),
-            total_amount=Decimal('7.00'),
-            currency='cny',
+            coupon_per_bond=MoneyAmount(Decimal('1.00'), 'cny'),
+            total_amount=MoneyAmount(Decimal('7.00'), 'cny'),
         )
 
-        assert payment.to_dict()['currency'] == 'cny'
+        assert payment.to_dict()['coupon_per_bond']['currency'] == 'cny'
 
     def test_serializes_coupon_day(self) -> None:
         """Проверяет преобразование дня с выплатами в словарь."""
@@ -1272,16 +1279,16 @@ class TestCouponCalendarSerialization:
             month=11,
             name='НОЯБРЬ',
             is_current_month=True,
-            total_amount=Decimal('100'),
+            total_amount=MoneyAmount(Decimal('100'), 'rub'),
             days=[],
-            paid_amount=Decimal('30'),
-            remaining_amount=Decimal('70'),
+            paid_amount=MoneyAmount(Decimal('30'), 'rub'),
+            remaining_amount=MoneyAmount(Decimal('70'), 'rub'),
         )
 
         result = month.to_dict()
 
-        assert result['paid_amount'] == '30'
-        assert result['remaining_amount'] == '70'
+        assert result['paid_amount'] == {'amount': 30.0, 'currency': 'rub'}
+        assert result['remaining_amount'] == {'amount': 70.0, 'currency': 'rub'}
 
     def test_does_not_serialize_paid_amounts_for_future_month(self) -> None:
         """Проверяет отсутствие полей фактических выплат у будущего месяца."""
@@ -1290,7 +1297,7 @@ class TestCouponCalendarSerialization:
             month=12,
             name='ДЕКАБРЬ',
             is_current_month=False,
-            total_amount=Decimal('100'),
+            total_amount=MoneyAmount(Decimal('100'), 'rub'),
             days=[],
         )
 

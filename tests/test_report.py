@@ -7,41 +7,58 @@ import pytest
 from freezegun import freeze_time
 
 from bonds.report import BondReport
-from bonds.schemas import CouponPayment
+from bonds.schemas import CouponPayment, MoneyAmount
 from tests.conftest import fake
 
 
 class TestFormatBuyPrice:
     """Тесты раскраски цены покупки."""
-    def test_below_nominal_is_green(self, make_report):
+    def test_below_nominal_is_green(self, make_report, make_money_amount):
         """Цена ниже номинала раскрашивается в зелёный."""
-        result = make_report._format_buy_price('900.00 ₽', '1000.00 ₽')
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('900')),
+            make_money_amount(Decimal('1000')),
+        )
 
         assert BondReport.COLOR_GREEN in result
         assert '900.00 ₽' in result
 
-    def test_above_nominal_is_red(self, make_report):
+    def test_above_nominal_is_red(self, make_report, make_money_amount):
         """Цена выше номинала раскрашивается в красный."""
-        result = BondReport()._format_buy_price('1100.00 ₽', '1000.00 ₽')
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('1100')),
+            make_money_amount(Decimal('1000')),
+        )
 
         assert BondReport.COLOR_RED in result
 
-    def test_converted_price_below_nominal_is_green(self, make_report):
+    def test_converted_price_below_nominal_is_green(self, make_report, make_money_amount):
         """Цена в валюте бумаги ниже номинала раскрашивается в зелёный."""
-        result = make_report._format_buy_price('1047.00 ₽ (87.25 ¥)', '100.00 ¥')
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('1047'), 'rub'),
+            make_money_amount(Decimal('100'), 'cny'),
+            make_money_amount(Decimal('87.25'), 'cny'),
+        )
 
         assert BondReport.COLOR_GREEN in result
         assert '1047.00 ₽ (87.25 ¥)' in result
 
-    def test_converted_price_above_nominal_is_red(self, make_report):
+    def test_converted_price_above_nominal_is_red(self, make_report, make_money_amount):
         """Цена в валюте бумаги выше номинала раскрашивается в красный."""
-        result = make_report._format_buy_price('1200.00 ₽ (120.00 ¥)', '100.00 ¥')
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('1200'), 'rub'),
+            make_money_amount(Decimal('100'), 'cny'),
+            make_money_amount(Decimal('120'), 'cny'),
+        )
 
         assert BondReport.COLOR_RED in result
 
-    def test_different_currencies_without_conversion_not_colored(self, make_report):
+    def test_different_currencies_without_conversion_not_colored(self, make_report, make_money_amount):
         """Цена в рублях и номинал в юанях без пересчёта не сравниваются."""
-        result = make_report._format_buy_price('1047.00 ₽', '100.00 ¥')
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('1047'), 'rub'),
+            make_money_amount(Decimal('100'), 'cny'),
+        )
 
         assert BondReport.COLOR_GREEN not in result
         assert BondReport.COLOR_RED not in result
@@ -69,14 +86,17 @@ class TestFormatPortfolioPercent:
     """Тесты раскраски доли портфеля."""
     def test_bond_above_5_red(self, make_bond_info):
         """Если доля облигации больше 5% — она раскрашивается в красный."""
-        bond = make_bond_info(portfolio_percent='7.00%', company_portfolio_percent=None)
+        bond = make_bond_info(portfolio_percent=Decimal('7.00'), company_portfolio_percent=None)
         result = BondReport()._format_portfolio_percent(bond)
 
         assert BondReport.COLOR_RED in result
 
     def test_company_above_5_red_bond_normal(self, make_bond_info):
         """Если доля компании больше 5%, а облигации — меньше, краснеет только значение в скобках."""
-        bond = make_bond_info(portfolio_percent='2.00%', company_portfolio_percent='6.00%')
+        bond = make_bond_info(
+            portfolio_percent=Decimal('2.00'),
+            company_portfolio_percent=Decimal('6.00'),
+        )
         result = BondReport()._format_portfolio_percent(bond)
 
         # Проверяем, что красный применяется только к скобкам
@@ -120,39 +140,45 @@ class TestPrintFromJson:
 
         captured = capsys.readouterr()
 
-        assert 'Кол-во облигаций: 10' in captured.out
+        assert 'Кол-во облигаций: 17' in captured.out
         assert 'ОФЗ 26254' in captured.out
+        assert 'Полипласт П02-БО-08' in captured.out
+        assert '100.00 ¥' in captured.out
+        assert '1046.86 ₽ (85.36 ¥)' in captured.out
 
 
 class TestParseMethods:
     """Тесты восстановления DTO из словарей."""
     def test_parse_portfolio_info_restores_decimals(self, make_report) -> None:
-        """Проверяем, что Decimal восстанавливается из float с точностью."""
+        """Проверяем, что Decimal и MoneyAmount восстанавливаются из JSON с точностью."""
 
         invested_val = round(fake.pyfloat(min_value=1000, max_value=1000000), 2)
 
+        def money(amount: float) -> dict:
+            return {'amount': amount, 'currency': 'rub'}
+
         data = {
             'total_quantity': fake.random_int(min=1, max=100),
-            'total_invested': invested_val,
-            'current_value': invested_val * 1.1,
+            'total_invested': money(invested_val),
+            'current_value': money(invested_val * 1.1),
             'change_percent': fake.pyfloat(min_value=-50, max_value=50, right_digits=2),
             'coupon_yield_before_tax': fake.pyfloat(min_value=0, max_value=30, right_digits=2),
             'coupon_yield_after_tax': fake.pyfloat(min_value=0, max_value=30, right_digits=2),
             'yield_to_maturity_before_tax': fake.pyfloat(min_value=0, max_value=30, right_digits=2),
             'yield_to_maturity_after_tax': fake.pyfloat(min_value=0, max_value=30, right_digits=2),
-            'annual_income_before_tax': fake.pyfloat(min_value=1000, max_value=100000, right_digits=2),
-            'annual_income_after_tax': fake.pyfloat(min_value=1000, max_value=100000, right_digits=2),
-            'monthly_income_before_tax': fake.pyfloat(min_value=100, max_value=10000, right_digits=2),
-            'monthly_income_after_tax': fake.pyfloat(min_value=100, max_value=10000, right_digits=2),
+            'annual_income_before_tax': money(fake.pyfloat(min_value=1000, max_value=100000, right_digits=2)),
+            'annual_income_after_tax': money(fake.pyfloat(min_value=1000, max_value=100000, right_digits=2)),
+            'monthly_income_before_tax': money(fake.pyfloat(min_value=100, max_value=10000, right_digits=2)),
+            'monthly_income_after_tax': money(fake.pyfloat(min_value=100, max_value=10000, right_digits=2)),
         }
 
         result = make_report._parse_portfolio_info(data)
 
-        assert isinstance(result.total_invested, Decimal)
+        assert isinstance(result.total_invested, MoneyAmount)
         assert isinstance(result.change_percent, Decimal)
-        assert isinstance(result.annual_income_before_tax, Decimal)
+        assert isinstance(result.annual_income_before_tax, MoneyAmount)
 
-        assert result.total_invested == Decimal(str(invested_val))
+        assert result.total_invested == MoneyAmount(Decimal(str(invested_val)), 'rub')
 
 
 class TestSaveToFile:
@@ -229,23 +255,28 @@ class TestParseCouponPayment:
 
         assert result.bond_name == 'Легенда БО 002P-07'
         assert result.quantity == 37
-        assert result.coupon_per_bond == Decimal('13.59')
-        assert result.total_amount == Decimal('502.83')
-        assert result.currency == 'rub'
+        assert result.coupon_per_bond == MoneyAmount(Decimal('13.59'), 'rub')
+        assert result.total_amount == MoneyAmount(Decimal('502.83'), 'rub')
 
     def test_parses_coupon_payment_currency(self, make_report) -> None:
         """Валюта выплаты восстанавливается из JSON."""
         data = {
             'bond_name': 'Полипласт П02-БО-08',
             'quantity': 7,
-            'coupon_per_bond': '1.00',
-            'total_amount': '7.00',
-            'currency': 'cny',
+            'coupon_per_bond': {
+                'amount': 1.0,
+                'currency': 'cny'
+            },
+            'total_amount': {
+                'amount': 7.0,
+                'currency': 'cny'
+            },
         }
 
         result = make_report._parse_coupon_payment(data)
 
-        assert result.currency == 'cny'
+        assert result.coupon_per_bond.currency == 'cny'
+        assert result.total_amount.currency == 'cny'
 
 
 class TestParseCouponDay:
@@ -300,9 +331,9 @@ class TestParseCouponMonth:
         assert result.month == 11
         assert result.name == 'НОЯБРЬ'
         assert result.is_current_month is True
-        assert result.total_amount == Decimal('21264.19')
-        assert result.paid_amount == Decimal('13989.92')
-        assert result.remaining_amount == Decimal('7274.27')
+        assert result.total_amount == MoneyAmount(Decimal('21264.19'), 'rub')
+        assert result.paid_amount == MoneyAmount(Decimal('13989.92'), 'rub')
+        assert result.remaining_amount == MoneyAmount(Decimal('7274.27'), 'rub')
         assert len(result.days) == 2
 
     def test_parses_coupon_month_without_days(
@@ -321,7 +352,7 @@ class TestParseCouponMonth:
 
         assert result.year == 2026
         assert result.month == 11
-        assert result.total_amount == Decimal('21264.19')
+        assert result.total_amount == MoneyAmount(Decimal('21264.19'), 'rub')
         assert result.days == []
 
     def test_parses_month_without_payment_summary(
@@ -337,7 +368,7 @@ class TestParseCouponMonth:
 
         assert result.year == 2026
         assert result.month == 12
-        assert result.total_amount == Decimal('26155.56')
+        assert result.total_amount == MoneyAmount(Decimal('26155.56'), 'rub')
         assert result.paid_amount is None
         assert result.remaining_amount is None
         assert len(result.days) == 1
@@ -350,9 +381,8 @@ class TestPrintCouponPayment:
         payment = CouponPayment(
             bond_name='Полипласт П02-БО-08',
             quantity=7,
-            coupon_per_bond=Decimal('1.00'),
-            total_amount=Decimal('7.00'),
-            currency='cny',
+            coupon_per_bond=MoneyAmount(Decimal('1.00'), 'cny'),
+            total_amount=MoneyAmount(Decimal('7.00'), 'cny'),
         )
 
         make_report._print_coupon_payment(payment)
