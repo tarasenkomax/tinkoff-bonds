@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from freezegun import freeze_time
 from t_tech.invest import OperationState, OperationType
 
 from bonds.schemas import CouponDay, CouponMonth, CouponPayment, MoneyAmount
@@ -201,6 +202,36 @@ class TestCalculateYieldToMaturity:
         assert result == Decimal('1')
         adapter.get_currency_rate.assert_called_once_with('cny')
 
+    def test_converts_cny_to_rub_after_tax(
+        self,
+        make_adapter_mock,
+        make_bond,
+        make_aggregated_position,
+        fixed_now,
+    ) -> None:
+        """YTM после НДФЛ по юаневой бумаге считается после пересчёта в рубли."""
+        bond = make_bond(
+            maturity_date=fixed_now + timedelta(days=365),
+            nominal_units=100,
+            nominal_currency='cny',
+            coupon_quantity_per_year=1,
+        )
+        position = make_aggregated_position(average_position_price=Decimal('1200'))
+        adapter = make_adapter_mock(currency_rates={'cny': Decimal('12')})
+        service = BondService(adapter)
+
+        # купон после НДФЛ: 12 * 0.87 = 10.44 RUB; ytm = 10.44 / 1200 * 100 = 0.87
+        result = service._calculate_yield_to_maturity(
+            bond=bond,
+            position=position,
+            coupon=Decimal('1'),
+            coupon_currency='cny',
+            after_tax=True,
+            now=fixed_now,
+        )
+
+        assert result == Decimal('0.87')
+
 
 class TestCalculateCouponYield:
     """Тесты расчёта текущей купонной доходности (до и после НДФЛ)."""
@@ -243,6 +274,30 @@ class TestCalculateCouponYield:
         )
 
         assert result == Decimal('1')
+
+    def test_after_tax_converts_cny_coupon_to_rub(
+        self,
+        make_adapter_mock,
+        make_bond,
+        make_aggregated_position,
+    ) -> None:
+        """Купонная доходность после НДФЛ считается после пересчёта купона в рубли."""
+        bond = make_bond(
+            nominal_currency='cny',
+            coupon_quantity_per_year=1,
+        )
+        position = make_aggregated_position(average_position_price=Decimal('1200'))
+        adapter = make_adapter_mock(currency_rates={'cny': Decimal('12')})
+        service = BondService(adapter)
+
+        result = service._calculate_coupon_yield_after_tax(
+            bond,
+            position,
+            Decimal('1'),
+            next_coupon_currency='cny',
+        )
+
+        assert result == Decimal('0.87')
 
 
 class TestCalculateCouponAfterTax:
@@ -589,6 +644,73 @@ class TestGetPortfolioInfo:
         assert info.current_value == MoneyAmount(Decimal('9500'), 'rub')  # 950 * 10
         assert info.change_percent == pytest.approx(Decimal('5.55'), rel=Decimal('0.01'))
 
+    @freeze_time('2026-01-01 00:00:00')
+    def test_mixed_rub_and_cny_portfolio(
+        self,
+        make_adapter_mock,
+        make_portfolio,
+        make_position,
+        make_bond,
+        make_coupon,
+    ) -> None:
+        """Рублёвые и юаневые бумаги корректно складываются в общие метрики портфеля."""
+        rub_position = make_position(
+            figi='FIGI-RUB',
+            quantity_units=10,
+            average_price_units=900,
+            current_price_units=950,
+        )
+        cny_position = make_position(
+            figi='FIGI-CNY',
+            quantity_units=7,
+            average_price_units=1200,
+            current_price_units=1250,
+        )
+        portfolio = make_portfolio(rub_position, cny_position)
+        rub_bond = make_bond(
+            maturity_date=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            nominal_units=1000,
+            coupon_quantity_per_year=2,
+        )
+        cny_bond = make_bond(
+            maturity_date=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            nominal_units=100,
+            nominal_currency='cny',
+            coupon_quantity_per_year=12,
+        )
+        rub_coupon = make_coupon(pay_one_bond_units=30)
+        cny_coupon = make_coupon(
+            pay_one_bond_units=1,
+            pay_one_bond_currency='cny',
+        )
+        adapter = make_adapter_mock(
+            portfolios=[portfolio],
+            bonds_by_figi={
+                rub_position.figi: rub_bond,
+                cny_position.figi: cny_bond,
+            },
+            next_coupons_by_figi={
+                rub_position.figi: rub_coupon,
+                cny_position.figi: cny_coupon,
+            },
+            currency_rates={'cny': Decimal('12')},
+        )
+        service = BondService(adapter)
+
+        info = service._get_portfolio_info()
+
+        assert info.total_invested == MoneyAmount(Decimal('17400'), 'rub')
+        assert info.current_value == MoneyAmount(Decimal('18250'), 'rub')
+        assert info.change_percent == pytest.approx(Decimal('4.885'), rel=Decimal('0.001'))
+        assert info.annual_income_before_tax == MoneyAmount(Decimal('1608'), 'rub')
+        assert info.annual_income_after_tax == MoneyAmount(Decimal('1398.96'), 'rub')
+        assert info.monthly_income_before_tax == MoneyAmount(Decimal('134'), 'rub')
+        assert info.monthly_income_after_tax == MoneyAmount(Decimal('116.58'), 'rub')
+        assert info.coupon_yield_before_tax == pytest.approx(Decimal('9.241'), rel=Decimal('0.001'))
+        assert info.coupon_yield_after_tax == pytest.approx(Decimal('8.039'), rel=Decimal('0.001'))
+        assert info.yield_to_maturity_before_tax == pytest.approx(Decimal('14.989'), rel=Decimal('0.001'))
+        assert info.yield_to_maturity_after_tax == pytest.approx(Decimal('13.787'), rel=Decimal('0.001'))
+
 
 class TestGetCompanyKey:
     """Тесты определения ключа компании (эмитента)."""
@@ -646,6 +768,37 @@ class TestCalculateCompanyShares:
         )
 
         assert shares['РОЛЬФ'] == Decimal('25')
+
+
+class TestConvertCurrency:
+    """Тесты перевода сумм между валютами."""
+    def test_same_currency_does_not_request_rate(self, make_adapter_mock) -> None:
+        """При одинаковых валютах курс не запрашивается."""
+        adapter = make_adapter_mock()
+        service = BondService(adapter)
+
+        result = service._convert_currency(Decimal('100'), 'cny', 'cny')
+
+        assert result == Decimal('100')
+        adapter.get_currency_rate.assert_not_called()
+
+    def test_cny_to_rub(self, make_adapter_mock) -> None:
+        """Перевод из юаней в рубли умножает сумму на курс."""
+        adapter = make_adapter_mock(currency_rates={'cny': Decimal('12')})
+        service = BondService(adapter)
+
+        result = service._convert_currency(Decimal('120'), 'cny', 'rub')
+
+        assert result == Decimal('1440')
+
+    def test_rub_to_cny(self, make_adapter_mock) -> None:
+        """Перевод из рублей в юани делит сумму на курс."""
+        adapter = make_adapter_mock(currency_rates={'cny': Decimal('12')})
+        service = BondService(adapter)
+
+        result = service._convert_currency(Decimal('1440'), 'rub', 'cny')
+
+        assert result == Decimal('120')
 
 
 class TestCollectBondMetricsCache:
@@ -741,6 +894,72 @@ class TestGetPortfolioJson:
         assert isinstance(data['portfolio_info']['change_percent'], (int, float))
         assert isinstance(data['bonds'][0]['nominal'], dict)
         assert isinstance(data['bonds'][0]['portfolio_percent'], (int, float))
+
+
+class TestGetCouponCalendarJson:
+    """Тесты полного сценария формирования JSON купонного календаря."""
+    @freeze_time('2026-11-19 09:00:00')
+    def test_full_calendar_scenario(
+        self,
+        make_adapter_mock,
+        make_portfolio,
+        make_position,
+        make_bond,
+        make_coupon,
+        make_money,
+    ) -> None:
+        """Проверяет current_date, месяцы, выплаты и фактические суммы календаря."""
+        position = make_position(quantity_units=2)
+        portfolio = make_portfolio(position)
+        bond = make_bond(coupon_quantity_per_year=2)
+        next_coupon = make_coupon(
+            pay_one_bond_units=30,
+            coupon_date=datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
+        )
+        coupon_event = SimpleNamespace(
+            coupon_date=datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
+            pay_one_bond=make_money(units=10, currency='rub'),
+        )
+        operation = MagicMock(
+            operation_type=OperationType.OPERATION_TYPE_COUPON,
+            state=OperationState.OPERATION_STATE_EXECUTED,
+            figi=position.figi,
+            payment=make_money(units=5, currency='rub'),
+        )
+        adapter = make_adapter_mock(
+            portfolios=[portfolio],
+            bonds_by_figi={position.figi: bond},
+            next_coupons_by_figi={position.figi: next_coupon},
+            coupon_events_by_figi={position.figi: [coupon_event]},
+            operations=[operation],
+        )
+        service = BondService(adapter)
+
+        data = json.loads(service.get_coupon_calendar_json())
+
+        assert data['current_date'] == '2026-11-19'
+        assert len(data['months']) == 12
+
+        november = data['months'][0]
+
+        assert (november['year'], november['month']) == (2026, 11)
+        assert november['total_amount'] == {'amount': 17.4, 'currency': 'rub'}
+        assert november['paid_amount'] == {'amount': 5.0, 'currency': 'rub'}
+        assert november['remaining_amount'] == {'amount': 12.4, 'currency': 'rub'}
+        assert 'name' not in november
+        assert 'is_current_month' not in november
+
+        payment_day = next(day for day in november['days'] if day['date'] == '2026-11-25')
+
+        assert 'label' not in payment_day
+        assert 'is_today' not in payment_day
+
+        payment = payment_day['payments'][0]
+
+        assert payment['bond_name'] == bond.name
+        assert payment['quantity'] == 2
+        assert payment['coupon_per_bond'] == {'amount': 8.7, 'currency': 'rub'}
+        assert payment['total_amount'] == {'amount': 17.4, 'currency': 'rub'}
 
 
 class TestGetCalendarEndDate:
@@ -872,6 +1091,24 @@ class TestAggregatePaidCoupons:
         result = service._aggregate_paid_coupons(operations)
 
         assert result == {'figi-1': Decimal('120')}
+
+    def test_converts_mixed_rub_and_cny_payments(self, make_money) -> None:
+        """Смешанные операции в рублях и юанях приводятся к рублям."""
+        adapter = MagicMock()
+        adapter.get_currency_rate.return_value = Decimal('12')
+        service = BondService(adapter)
+
+        operations = [
+            MagicMock(figi='figi-rub', payment=make_money(units=50, currency='rub')),
+            MagicMock(figi='figi-cny', payment=make_money(units=5, currency='cny')),
+        ]
+
+        result = service._aggregate_paid_coupons(operations)
+
+        assert result == {
+            'figi-rub': Decimal('50'),
+            'figi-cny': Decimal('60'),
+        }
 
 
 class TestGetCouponEvents:
@@ -1107,6 +1344,127 @@ class TestBuildCouponCalendar:
         assert payment.coupon_per_bond == MoneyAmount(Decimal('8.70'), 'cny')
         assert payment.total_amount == MoneyAmount(Decimal('17.40'), 'cny')
         assert december.total_amount == MoneyAmount(Decimal('208.80'), 'rub')
+
+    def test_month_total_mixes_rub_and_cny(
+        self,
+        make_adapter_mock,
+        make_coupon_metric,
+    ) -> None:
+        """Итог месяца складывает выплаты в рублях и пересчитанные из юаней."""
+        service = BondService(make_adapter_mock(currency_rates={'cny': Decimal('12')}))
+        rub_metric = make_coupon_metric(
+            figi='figi-rub',
+            name='Рублёвая облигация',
+            quantity=10,
+            next_coupon=Decimal('30'),
+        )
+        cny_metric = make_coupon_metric(
+            figi='figi-cny',
+            name='Юаневая облигация',
+            quantity=7,
+            next_coupon=Decimal('1'),
+            next_coupon_currency='cny',
+            nominal_currency='cny',
+        )
+        coupon_date = datetime(2026, 12, 15, tzinfo=BondService.MOSCOW_TZ)
+        rub_event = SimpleNamespace(
+            coupon_date=coupon_date,
+            pay_one_bond=SimpleNamespace(units=10, nano=0, currency='rub'),
+        )
+        cny_event = SimpleNamespace(
+            coupon_date=coupon_date,
+            pay_one_bond=SimpleNamespace(units=1, nano=0, currency='cny'),
+        )
+
+        result = service._build_coupon_calendar(
+            metrics=[rub_metric, cny_metric],
+            coupon_events={
+                'figi-rub': [rub_event],
+                'figi-cny': [cny_event],
+            },
+            paid_by_figi={},
+            start_date=date(2026, 11, 1),
+            end_date=date(2027, 10, 31),
+            today=date(2026, 11, 19),
+        )
+
+        december = result[1]
+
+        # RUB: 10 * 0.87 * 10 = 87; CNY: 1 * 0.87 * 7 * 12 = 73.08
+        assert december.total_amount == MoneyAmount(Decimal('160.08'), 'rub')
+        assert {payment.coupon_per_bond.currency for payment in december.days[0].payments} == {'rub', 'cny'}
+
+    def test_cny_paid_coupons_reduce_remaining_in_rub(
+        self,
+        make_coupon_metric,
+        make_money,
+    ) -> None:
+        """Фактическая выплата купона в юанях пересчитывается в рубли в остатке месяца."""
+        adapter = MagicMock()
+        adapter.get_currency_rate.return_value = Decimal('12')
+        service = BondService(adapter)
+        metric = make_coupon_metric(
+            figi='figi-cny',
+            quantity=7,
+            next_coupon=Decimal('1'),
+            next_coupon_currency='cny',
+            nominal_currency='cny',
+        )
+        coupon_date = datetime(2026, 11, 25, tzinfo=BondService.MOSCOW_TZ)
+        event = SimpleNamespace(
+            coupon_date=coupon_date,
+            pay_one_bond=SimpleNamespace(units=1, nano=0, currency='cny'),
+        )
+        operations = [
+            MagicMock(figi='figi-cny', payment=make_money(units=5, currency='cny')),
+        ]
+        paid_by_figi = service._aggregate_paid_coupons(operations)
+
+        result = service._build_coupon_calendar(
+            metrics=[metric],
+            coupon_events={'figi-cny': [event]},
+            paid_by_figi=paid_by_figi,
+            start_date=date(2026, 11, 1),
+            end_date=date(2027, 10, 31),
+            today=date(2026, 11, 19),
+        )
+
+        current_month = result[0]
+
+        assert current_month.total_amount == MoneyAmount(Decimal('73.08'), 'rub')
+        assert current_month.paid_amount == MoneyAmount(Decimal('60'), 'rub')
+        assert current_month.remaining_amount == MoneyAmount(Decimal('13.08'), 'rub')
+
+    def test_floating_cny_uses_last_known_currency(self, make_adapter_mock, make_coupon_metric) -> None:
+        """Флоатер в юанях при нулевом купоне сохраняет валюту последнего известного купона."""
+        service = BondService(make_adapter_mock(currency_rates={'cny': Decimal('12')}))
+        metric = make_coupon_metric(
+            quantity=2,
+            next_coupon=Decimal('1'),
+            next_coupon_currency='cny',
+            nominal_currency='cny',
+            floating_coupon_flag=True,
+        )
+        event = SimpleNamespace(
+            coupon_date=datetime(2026, 12, 15, tzinfo=BondService.MOSCOW_TZ),
+            pay_one_bond=SimpleNamespace(units=0, nano=0, currency='rub'),
+        )
+
+        result = service._build_coupon_calendar(
+            metrics=[metric],
+            coupon_events={'figi-1': [event]},
+            paid_by_figi={},
+            start_date=date(2026, 11, 1),
+            end_date=date(2027, 10, 31),
+            today=date(2026, 11, 19),
+        )
+
+        december = result[1]
+        payment = december.days[0].payments[0]
+
+        assert payment.coupon_per_bond == MoneyAmount(Decimal('0.87'), 'cny')
+        assert payment.total_amount == MoneyAmount(Decimal('1.74'), 'cny')
+        assert december.total_amount == MoneyAmount(Decimal('20.88'), 'rub')
 
     def test_uses_last_known_coupon_for_floating_bond(self, make_coupon_metric) -> None:
         """Проверяет использование последнего известного купона флоатера."""

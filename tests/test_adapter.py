@@ -252,6 +252,29 @@ class TestGetBondCoupons:
         with pytest.raises(RuntimeError, match='network error'):
             adapter.get_bond_coupons('FIGI1')
 
+    def test_repeated_call_uses_cache(self, mock_client, make_adapter) -> None:
+        """При включённом кеше события купонов запрашиваются один раз."""
+        events = [MagicMock()]
+        mock_client.instruments.get_bond_coupons.return_value = MagicMock(events=events)
+        adapter = make_adapter(['acc-1'], cache_bonds=True)
+
+        first = adapter.get_bond_coupons('FIGI1')
+        second = adapter.get_bond_coupons('FIGI1')
+
+        assert first == events
+        assert second is first
+        mock_client.instruments.get_bond_coupons.assert_called_once_with(figi='FIGI1')
+
+    def test_cache_disabled_hits_sdk_each_time(self, mock_client, make_adapter) -> None:
+        """При отключённом кеше события купонов запрашиваются каждый раз."""
+        mock_client.instruments.get_bond_coupons.return_value = MagicMock(events=[])
+        adapter = make_adapter(['acc-1'], cache_bonds=False)
+
+        adapter.get_bond_coupons('FIGI1')
+        adapter.get_bond_coupons('FIGI1')
+
+        assert mock_client.instruments.get_bond_coupons.call_count == 2
+
 
 class TestGetNextBondCoupon:
     """Тесты выбора ближайшего купона."""
@@ -307,6 +330,36 @@ class TestGetNextBondCoupon:
         result = adapter.get_next_bond_coupon('FIGI1')
 
         assert result is good
+
+    def test_repeated_call_uses_cache(self, mock_client, make_adapter, make_coupon) -> None:
+        """Повторный запрос ближайшего купона использует кеш событий."""
+        coupon = make_coupon(days=10)
+        mock_client.instruments.get_bond_coupons.return_value = MagicMock(events=[coupon])
+        adapter = make_adapter(['acc-1'], cache_bonds=True)
+
+        first = adapter.get_next_bond_coupon('FIGI1')
+        second = adapter.get_next_bond_coupon('FIGI1')
+
+        assert first is coupon
+        assert second is coupon
+        mock_client.instruments.get_bond_coupons.assert_called_once_with(figi='FIGI1')
+
+    def test_uses_cached_events_from_get_bond_coupons(
+        self,
+        mock_client,
+        make_adapter,
+        make_coupon,
+    ) -> None:
+        """get_next_bond_coupon переиспользует события, закешированные ранее."""
+        coupon = make_coupon(days=10)
+        mock_client.instruments.get_bond_coupons.return_value = MagicMock(events=[coupon])
+        adapter = make_adapter(['acc-1'], cache_bonds=True)
+
+        adapter.get_bond_coupons('FIGI1')
+        result = adapter.get_next_bond_coupon('FIGI1')
+
+        assert result is coupon
+        mock_client.instruments.get_bond_coupons.assert_called_once_with(figi='FIGI1')
 
     def test_all_dates_none_returns_none(self, mock_client, make_adapter) -> None:
         """Все купоны без даты — None без TypeError."""

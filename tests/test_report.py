@@ -7,7 +7,7 @@ import pytest
 from freezegun import freeze_time
 
 from bonds.report import BondReport
-from bonds.schemas import CouponPayment, MoneyAmount
+from bonds.schemas import CouponDay, CouponMonth, CouponPayment, MoneyAmount
 from tests.conftest import fake
 
 
@@ -64,6 +64,65 @@ class TestFormatBuyPrice:
         assert BondReport.COLOR_RED not in result
         assert '1047.00 ₽' in result
 
+    def test_equal_price_is_not_colored(self, make_report, make_money_amount):
+        """Цена, равная номиналу в рублях, не раскрашивается."""
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('1000'), 'rub'),
+            make_money_amount(Decimal('1000'), 'rub'),
+        )
+
+        assert BondReport.COLOR_GREEN not in result
+        assert BondReport.COLOR_RED not in result
+
+    def test_converted_price_equal_to_nominal_is_not_colored(self, make_report, make_money_amount):
+        """Пересчитанная цена, равная номиналу в валюте бумаги, не раскрашивается."""
+        result = make_report._format_buy_price(
+            make_money_amount(Decimal('1200'), 'rub'),
+            make_money_amount(Decimal('100'), 'cny'),
+            make_money_amount(Decimal('100'), 'cny'),
+        )
+
+        assert BondReport.COLOR_GREEN not in result
+        assert BondReport.COLOR_RED not in result
+
+
+class TestFormatCouponYield:
+    """Тесты раскраски купонной доходности."""
+    def test_above_portfolio_yield_is_green(self, make_report, make_bond_info) -> None:
+        """Доходность выше портфельной раскрашивается в зелёный."""
+        bond = make_bond_info(
+            coupon_yield_before_tax=Decimal('10.00'),
+            coupon_yield_after_tax=Decimal('8.70'),
+        )
+
+        result = make_report._format_coupon_yield(bond, Decimal('8.00'))
+
+        assert BondReport.COLOR_GREEN in result
+        assert '10.00% / 8.70%' in result
+
+    def test_below_portfolio_yield_is_red(self, make_report, make_bond_info) -> None:
+        """Доходность ниже портфельной раскрашивается в красный."""
+        bond = make_bond_info(
+            coupon_yield_before_tax=Decimal('10.00'),
+            coupon_yield_after_tax=Decimal('8.70'),
+        )
+
+        result = make_report._format_coupon_yield(bond, Decimal('12.00'))
+
+        assert BondReport.COLOR_RED in result
+
+    def test_equal_portfolio_yield_is_not_colored(self, make_report, make_bond_info) -> None:
+        """Равная портфельной доходность не раскрашивается."""
+        bond = make_bond_info(
+            coupon_yield_before_tax=Decimal('10.00'),
+            coupon_yield_after_tax=Decimal('8.70'),
+        )
+
+        result = make_report._format_coupon_yield(bond, Decimal('10.00'))
+
+        assert BondReport.COLOR_GREEN not in result
+        assert BondReport.COLOR_RED not in result
+
 
 class TestFormatMaturity:
     """Тесты раскраски даты погашения."""
@@ -102,6 +161,14 @@ class TestFormatPortfolioPercent:
         # Проверяем, что красный применяется только к скобкам
         assert BondReport.COLOR_RED in result
         assert f'{BondReport.COLOR_RED}(6.00%){BondReport.COLOR_RESET}' in result
+
+    def test_exactly_5_percent_is_not_red(self, make_bond_info):
+        """Ровно 5% не раскрашивается в красный."""
+        bond = make_bond_info(portfolio_percent=Decimal('5.00'), company_portfolio_percent=None)
+        result = BondReport()._format_portfolio_percent(bond)
+
+        assert BondReport.COLOR_RED not in result
+        assert '5.00%' in result
 
 
 class TestPrintPortfolioInfo:
@@ -217,6 +284,22 @@ class TestPrintCouponCalendarFromJson:
         assert 'Селигдар 001Р-02' in output
         assert '37 x 13.59 ₽ = 502.83 ₽' in output
         assert '22 x 17.17 ₽ = 377.74 ₽' in output
+        assert '04.12' in output
+
+    @freeze_time('2030-01-01')
+    def test_today_marker_uses_json_current_date_not_system_date(
+        self,
+        make_report,
+        coupon_calendar_json_str,
+        capsys,
+    ) -> None:
+        """Пометка (СЕГОДНЯ) ставится по current_date из JSON, а не по системной дате."""
+        make_report.print_coupon_calendar_from_json(coupon_calendar_json_str)
+
+        output = capsys.readouterr().out
+
+        assert '19.11 (СЕГОДНЯ)' in output
+        assert '25.11 (СЕГОДНЯ)' not in output
 
 
 class TestPrintCouponMonthsFromJson:
@@ -385,6 +468,91 @@ class TestPrintCouponPayment:
 
         output = capsys.readouterr().out
         assert '7 x 1.00 ¥ = 7.00 ¥' in output
+
+
+class TestCouponMonthFormatting:
+    """Тесты форматирования названий месяцев и подписей дней."""
+    @pytest.mark.parametrize(
+        ('month', 'expected'),
+        [
+            (1, 'ЯНВАРЬ'),
+            (2, 'ФЕВРАЛЬ'),
+            (3, 'МАРТ'),
+            (4, 'АПРЕЛЬ'),
+            (5, 'МАЙ'),
+            (6, 'ИЮНЬ'),
+            (7, 'ИЮЛЬ'),
+            (8, 'АВГУСТ'),
+            (9, 'СЕНТЯБРЬ'),
+            (10, 'ОКТЯБРЬ'),
+            (11, 'НОЯБРЬ'),
+            (12, 'ДЕКАБРЬ'),
+        ],
+    )
+    def test_formats_all_month_names(self, month: int, expected: str) -> None:
+        """Отчёт умеет формировать название любого месяца."""
+        coupon_month = CouponMonth(
+            year=2026,
+            month=month,
+            total_amount=MoneyAmount(Decimal('0'), 'rub'),
+            days=[],
+        )
+
+        assert BondReport()._format_month_title(coupon_month) == f'{expected} 2026'
+
+    def test_formats_day_label_and_today_marker(self, make_report, capsys) -> None:
+        """Подпись дня формируется из даты, а пометка сегодняшнего дня — из current_date."""
+        day = CouponDay(date=date(2026, 1, 5), payments=[])
+        month = CouponMonth(
+            year=2026,
+            month=1,
+            total_amount=MoneyAmount(Decimal('100'), 'rub'),
+            days=[day],
+        )
+
+        make_report._print_coupon_month(month, date(2026, 1, 5))
+
+        output = capsys.readouterr().out
+        assert 'ЯНВАРЬ 2026' in output
+        assert '05.01 (СЕГОДНЯ)' in output
+
+    def test_non_current_month_has_no_paid_summary(self, make_report, capsys) -> None:
+        """Для нетекущего месяца не выводятся выплачено/осталось."""
+        month = CouponMonth(
+            year=2026,
+            month=12,
+            total_amount=MoneyAmount(Decimal('100'), 'rub'),
+            days=[],
+        )
+
+        make_report._print_coupon_month(month, date(2026, 11, 19))
+
+        output = capsys.readouterr().out
+        assert 'выплачено' not in output
+        assert 'осталось' not in output
+
+    def test_current_month_without_amounts_uses_zeros(self, make_report, capsys) -> None:
+        """Если суммы выплат не заданы, текущий месяц показывает нули без остатка."""
+        month = CouponMonth(
+            year=2026,
+            month=11,
+            total_amount=MoneyAmount(Decimal('100'), 'rub'),
+            days=[],
+            paid_amount=None,
+            remaining_amount=None,
+        )
+
+        make_report._print_coupon_month_summary(month, date(2026, 11, 19))
+        summary_output = capsys.readouterr().out
+
+        assert 'выплачено: 0.00 ₽' in summary_output
+        assert 'осталось:' not in summary_output
+
+        make_report._print_coupon_month(month, date(2026, 11, 19))
+        detailed_output = capsys.readouterr().out
+
+        assert 'выплачено: 0.00 ₽' in detailed_output
+        assert 'осталось:' not in detailed_output
 
 
 class TestPrintCouponMonthSummary:
