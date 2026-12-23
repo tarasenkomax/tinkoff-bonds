@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
@@ -6,7 +7,7 @@ from freezegun import freeze_time
 from t_tech.invest import InstrumentIdType
 
 from bonds.adapter import TinkoffInvestAdapter
-from bonds.exceptions import InvestAccountAccessError
+from bonds.exceptions import CurrencyRateError, InvestAccountAccessError
 
 
 class TestValidateAccounts:
@@ -372,6 +373,56 @@ class TestGetNextBondCoupon:
         result = adapter.get_next_bond_coupon('FIGI1')
 
         assert result is coupon_at_boundary
+
+
+class TestGetCurrencyRate:
+    """Тесты получения курса валюты к рублю."""
+    def test_rub_returns_one_without_sdk(self, mock_client, make_adapter) -> None:
+        adapter = make_adapter(['acc-1'])
+
+        result = adapter.get_currency_rate('rub')
+
+        assert result == Decimal(1)
+        mock_client.market_data.get_last_prices.assert_not_called()
+
+    def test_cny_rate_from_last_price(self, mock_client, make_adapter, make_money) -> None:
+        price = make_money(units=12, nano=345000000)
+        mock_client.market_data.get_last_prices.return_value = MagicMock(
+            last_prices=[MagicMock(price=price)],
+        )
+        adapter = make_adapter(['acc-1'])
+
+        result = adapter.get_currency_rate('cny')
+
+        assert result == Decimal('12.345')
+        mock_client.market_data.get_last_prices.assert_called_once_with(
+            figi=[TinkoffInvestAdapter.CURRENCY_PAIR_FIGI['cny']],
+        )
+
+    def test_caches_rate(self, mock_client, make_adapter, make_money) -> None:
+        mock_client.market_data.get_last_prices.return_value = MagicMock(
+            last_prices=[MagicMock(price=make_money(units=10))],
+        )
+        adapter = make_adapter(['acc-1'])
+
+        first = adapter.get_currency_rate('cny')
+        second = adapter.get_currency_rate('cny')
+
+        assert first == second == Decimal('10')
+        mock_client.market_data.get_last_prices.assert_called_once()
+
+    def test_missing_price_raises(self, mock_client, make_adapter) -> None:
+        mock_client.market_data.get_last_prices.return_value = MagicMock(last_prices=[])
+        adapter = make_adapter(['acc-1'])
+
+        with pytest.raises(CurrencyRateError):
+            adapter.get_currency_rate('cny')
+
+    def test_unsupported_currency_raises(self, mock_client, make_adapter) -> None:
+        adapter = make_adapter(['acc-1'])
+
+        with pytest.raises(CurrencyRateError):
+            adapter.get_currency_rate('jpy')
 
 
 class TestGetOperations:

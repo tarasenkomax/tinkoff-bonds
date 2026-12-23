@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 from t_tech.invest import Client, InstrumentIdType
 
-from bonds.exceptions import InvestAccountAccessError
+from bonds.exceptions import CurrencyRateError, InvestAccountAccessError
+from bonds.mixins import NANO_DIVISOR, normalize_currency
 
 
 class TinkoffInvestAdapter:
@@ -15,6 +17,11 @@ class TinkoffInvestAdapter:
 
     Скрывает детали SDK от бизнес-кода.
     """
+
+    CURRENCY_PAIR_FIGI = {
+        'cny': 'BBG0013HRTL0',  # CNYRUB_TOM
+    }
+
     def __init__(
         self,
         client: Client,
@@ -38,6 +45,7 @@ class TinkoffInvestAdapter:
 
         self._bond_cache: dict[str, Any] = {}
         self._coupons_cache: dict[str, list[Any]] = {}
+        self._currency_rates_cache: dict[str, Decimal] = {}
 
         self._validate_accounts()
 
@@ -150,6 +158,39 @@ class TinkoffInvestAdapter:
             return None
 
         return min(upcoming, key=lambda coupon: coupon.coupon_date)
+
+    def get_currency_rate(self, currency: str) -> Decimal:
+        """
+        Получить текущий курс валюты к рублю.
+
+        :param currency: код валюты, например `cny`
+        :return: сколько рублей стоит одна единица валюты
+        :raises CurrencyRateError: если валюта не поддерживается или курс недоступен
+        """
+        code = normalize_currency(currency)
+
+        if code == 'rub':
+            return Decimal(1)
+
+        if code in self._currency_rates_cache:
+            return self._currency_rates_cache[code]
+
+        figi = self.CURRENCY_PAIR_FIGI.get(code)
+        if figi is None:
+            raise CurrencyRateError(f'Не найден инструмент для курса валюты {code.upper()} к рублю')
+
+        response = self._client.market_data.get_last_prices(figi=[figi])
+        last_prices = response.last_prices
+
+        if not last_prices:
+            raise CurrencyRateError(f'Нет цены для курса валюты {code.upper()} к рублю')
+
+        price = last_prices[0].price
+        rate = Decimal(price.units) + Decimal(price.nano) / NANO_DIVISOR
+
+        self._currency_rates_cache[code] = rate
+
+        return rate
 
     def get_operations(
         self,

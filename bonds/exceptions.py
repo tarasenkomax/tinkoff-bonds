@@ -4,3 +4,11 @@ class InvestAccountAccessError(Exception):
     """
 
     pass
+
+
+class CurrencyRateError(Exception):
+    """
+    Возникает, когда не удалось получить курс валюты к рублю.
+    """
+
+    pass

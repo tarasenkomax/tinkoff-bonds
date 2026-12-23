@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from t_tech.invest.schemas import Bond, OperationState, OperationType, PortfolioPosition
 
 from bonds.adapter import TinkoffInvestAdapter
-from bonds.mixins import MoneyFormatterMixin
+from bonds.mixins import MoneyFormatterMixin, get_money_currency, normalize_currency
 from bonds.ratings import get_rating
 from bonds.schemas import (
     AggregatedBondPosition,
@@ -54,6 +54,7 @@ class BondService(MoneyFormatterMixin):
     def __init__(self, adapter: TinkoffInvestAdapter) -> None:
         self._adapter = adapter
         self._metrics_cache: list[_BondMetrics] | None = None
+        self._currency_rates_cache: dict[str, Decimal] = {}
 
     def get_portfolio_json(self, indent: int | None = 4) -> str:
         """
@@ -193,13 +194,18 @@ class BondService(MoneyFormatterMixin):
         """
         Сгруппировать фактически выплаченные купоны по FIGI.
 
+        Суммы приводятся к рублям.
+
         :param operations: список купонных операций
-        :return: словарь FIGI -> сумма выплаченных купонов
+        :return: словарь FIGI -> сумма выплаченных купонов в рублях
         """
         paid_by_figi: dict[str, Decimal] = defaultdict(Decimal)
 
         for operation in operations:
-            paid_by_figi[operation.figi] += self._money_to_decimal(operation.payment)
+            payment = operation.payment
+            amount = self._money_to_decimal(payment)
+            currency = get_money_currency(payment)
+            paid_by_figi[operation.figi] += self._to_rub(amount, currency)
 
         return dict(paid_by_figi)
 
@@ -263,6 +269,7 @@ class BondService(MoneyFormatterMixin):
             quantity = metric.position.quantity
 
             last_known_coupon = metric.next_coupon
+            last_known_currency = metric.next_coupon_currency
 
             valid_events = [event for event in events if event.coupon_date is not None]
 
@@ -271,11 +278,14 @@ class BondService(MoneyFormatterMixin):
                     key=lambda item: self._get_coupon_local_date(item.coupon_date),
             ):
                 coupon_before_tax = self._money_to_decimal(event.pay_one_bond)
+                coupon_currency = get_money_currency(event.pay_one_bond)
 
                 if coupon_before_tax > 0:
                     last_known_coupon = coupon_before_tax
+                    last_known_currency = coupon_currency
                 elif metric.bond.floating_coupon_flag:
                     coupon_before_tax = last_known_coupon
+                    coupon_currency = last_known_currency
 
                 coupon_date = self._get_coupon_local_date(event.coupon_date)
 
@@ -291,6 +301,7 @@ class BondService(MoneyFormatterMixin):
                         quantity=quantity,
                         coupon_per_bond=coupon_per_bond,
                         total_amount=total_amount,
+                        currency=coupon_currency,
                     ),
                 )
 
@@ -315,7 +326,11 @@ class BondService(MoneyFormatterMixin):
             }
 
             total_amount = sum(
-                (payment.total_amount for payments in month_payments.values() for payment in payments),
+                (
+                    self._to_rub(payment.total_amount, payment.currency)
+                    for payments in month_payments.values()
+                    for payment in payments
+                ),
                 Decimal(0),
             )
 
@@ -485,9 +500,14 @@ class BondService(MoneyFormatterMixin):
 
         total_quantity = sum(metric.position.quantity for metric in metrics)
         total_invested = sum(
-            metric.position.average_position_price * Decimal(metric.position.quantity) for metric in metrics
+            self._to_rub(metric.position.average_position_price, metric.position.currency) * Decimal(
+                metric.position.quantity,
+            ) for metric in metrics
         )
-        current_value = sum(metric.position.current_price * Decimal(metric.position.quantity) for metric in metrics)
+        current_value = sum(
+            self._to_rub(metric.position.current_price, metric.position.currency) * Decimal(metric.position.quantity)
+            for metric in metrics
+        )
         change_percent = self._calculate_portfolio_change_percent(
             invested=total_invested,
             current_value=current_value,
@@ -507,12 +527,12 @@ class BondService(MoneyFormatterMixin):
         monthly_income_after_tax = annual_income_after_tax / Decimal(12)
 
         weighted_ytm_before = sum(
-            metric.ytm_before_tax * metric.position.average_position_price * Decimal(metric.position.quantity)
-            for metric in metrics
+            metric.ytm_before_tax * self._to_rub(metric.position.average_position_price, metric.position.currency) *
+            Decimal(metric.position.quantity) for metric in metrics
         )
         weighted_ytm_after = sum(
-            metric.ytm_after_tax * metric.position.average_position_price * Decimal(metric.position.quantity)
-            for metric in metrics
+            metric.ytm_after_tax * self._to_rub(metric.position.average_position_price, metric.position.currency) *
+            Decimal(metric.position.quantity) for metric in metrics
         )
 
         if total_invested > 0:
@@ -581,12 +601,15 @@ class BondService(MoneyFormatterMixin):
             if bond is None:
                 continue
 
-            price = position.average_position_price
+            price = self._to_rub(position.average_position_price, position.currency)
             if price <= 0:
                 continue
 
-            annual_coupon_before = coupon * Decimal(bond.coupon_quantity_per_year)
-            annual_coupon_after = self._calculate_coupon_after_tax(coupon) * Decimal(
+            next_coupon, next_coupon_currency = coupon
+            coupon_rub = self._to_rub(next_coupon, next_coupon_currency)
+
+            annual_coupon_before = coupon_rub * Decimal(bond.coupon_quantity_per_year)
+            annual_coupon_after = self._calculate_coupon_after_tax(coupon_rub) * Decimal(
                 bond.coupon_quantity_per_year,
             )
 
@@ -594,29 +617,34 @@ class BondService(MoneyFormatterMixin):
                 _BondMetrics(
                     position=position,
                     bond=bond,
-                    next_coupon=coupon,
+                    next_coupon=next_coupon,
+                    next_coupon_currency=next_coupon_currency,
                     ytm_before_tax=self._calculate_yield_to_maturity(
                         bond=bond,
                         position=position,
-                        coupon=coupon,
+                        coupon=next_coupon,
+                        coupon_currency=next_coupon_currency,
                         now=now,
                     ),
                     ytm_after_tax=self._calculate_yield_to_maturity(
                         bond=bond,
                         position=position,
-                        coupon=coupon,
+                        coupon=next_coupon,
+                        coupon_currency=next_coupon_currency,
                         after_tax=True,
                         now=now,
                     ),
                     coupon_yield_before_tax=self._calculate_coupon_yield_before_tax(
                         bond=bond,
                         position=position,
-                        next_coupon=coupon,
+                        next_coupon=next_coupon,
+                        next_coupon_currency=next_coupon_currency,
                     ),
                     coupon_yield_after_tax=self._calculate_coupon_yield_after_tax(
                         bond=bond,
                         position=position,
-                        next_coupon=coupon,
+                        next_coupon=next_coupon,
+                        next_coupon_currency=next_coupon_currency,
                     ),
                     annual_coupon_before_tax=annual_coupon_before,
                     annual_coupon_after_tax=annual_coupon_after,
@@ -707,6 +735,7 @@ class BondService(MoneyFormatterMixin):
                     quantity=total_quantity,
                     average_position_price=total_invested / total_quantity_decimal,
                     current_price=total_current_value / total_quantity_decimal,
+                    currency=get_money_currency(figi_positions[0].average_position_price_fifo),
                 ),
             )
 
@@ -749,6 +778,7 @@ class BondService(MoneyFormatterMixin):
         coupon: Decimal,
         after_tax: bool = False,
         now: datetime | None = None,
+        coupon_currency: str | None = None,
     ) -> Decimal:
         """
         Рассчитать приблизительную доходность облигации к погашению.
@@ -756,24 +786,32 @@ class BondService(MoneyFormatterMixin):
         Доходность рассчитывается по упрощённой формуле:
             (годовой купон + (номинал − цена) / лет до погашения) / цена * 100
 
-        При `after_tax=True` годовой купон рассчитывается с учётом НДФЛ по ставке `TAX_RATE`. Доход от разницы между
-        ценой покупки и номиналом при этом не изменяется.
+        Все суммы перед расчётом приводятся к рублям. При `after_tax=True` годовой купон рассчитывается с учётом
+        НДФЛ по ставке `TAX_RATE`. Доход от разницы между ценой покупки и номиналом при этом не изменяется.
 
         :param bond: информация об облигации, включая номинал, дату погашения и количество купонных выплат в год
         :param position: агрегированная позиция пользователя
         :param coupon: размер купона на одну облигацию до уплаты НДФЛ
         :param after_tax: если `True`, рассчитывает доходность с учётом НДФЛ на купонный доход
         :param now: момент времени для расчёта срока до погашения. Если не задан, берётся текущее время в UTC
+        :param coupon_currency: валюта купона; если не задана, используется валюта номинала
         :return: приблизительная доходность к погашению в процентах
         """
         if not bond.maturity_date:
             return Decimal(0)
 
-        price = position.average_position_price
+        price = self._to_rub(position.average_position_price, position.currency)
         if price <= 0:
             return Decimal(0)
 
-        nominal = self._money_to_decimal(bond.nominal)
+        nominal = self._to_rub(
+            self._money_to_decimal(bond.nominal),
+            get_money_currency(bond.nominal),
+        )
+        coupon = self._to_rub(
+            coupon,
+            coupon_currency if coupon_currency is not None else get_money_currency(bond.nominal),
+        )
 
         if now is None:
             now = datetime.now(timezone.utc)
@@ -791,11 +829,12 @@ class BondService(MoneyFormatterMixin):
 
         return ytm * Decimal(100)
 
-    @staticmethod
     def _calculate_coupon_yield_before_tax(
+        self,
         bond: Bond,
         position: AggregatedBondPosition,
         next_coupon: Decimal,
+        next_coupon_currency: str | None = None,
     ) -> Decimal:
         """
         Рассчитать текущую купонную доходность до НДФЛ.
@@ -803,15 +842,20 @@ class BondService(MoneyFormatterMixin):
         :param bond: информация об облигации
         :param position: агрегированная позиция пользователя
         :param next_coupon: размер ближайшего купона
+        :param next_coupon_currency: валюта купона; если не задана, используется валюта номинала
         :return: купонная доходность в процентах
         """
 
-        price = position.average_position_price
+        price = self._to_rub(position.average_position_price, position.currency)
 
         if price <= 0 or next_coupon <= 0:
             return Decimal(0)
 
-        annual_coupon = next_coupon * Decimal(bond.coupon_quantity_per_year)
+        coupon = self._to_rub(
+            next_coupon,
+            next_coupon_currency if next_coupon_currency is not None else get_money_currency(bond.nominal),
+        )
+        annual_coupon = coupon * Decimal(bond.coupon_quantity_per_year)
 
         return annual_coupon / price * Decimal(100)
 
@@ -820,6 +864,7 @@ class BondService(MoneyFormatterMixin):
         bond: Bond,
         position: AggregatedBondPosition,
         next_coupon: Decimal,
+        next_coupon_currency: str | None = None,
     ) -> Decimal:
         """
         Рассчитать текущую купонную доходность после НДФЛ.
@@ -827,35 +872,93 @@ class BondService(MoneyFormatterMixin):
         :param bond: информация об облигации
         :param position: агрегированная позиция пользователя
         :param next_coupon: размер ближайшего купона
+        :param next_coupon_currency: валюта купона; если не задана, используется валюта номинала
         :return: купонная доходность в процентах
         """
 
-        price = position.average_position_price
+        price = self._to_rub(position.average_position_price, position.currency)
 
         if price <= 0 or next_coupon <= 0:
             return Decimal(0)
 
-        annual_coupon = (self._calculate_coupon_after_tax(next_coupon) * Decimal(bond.coupon_quantity_per_year))
+        coupon = self._to_rub(
+            next_coupon,
+            next_coupon_currency if next_coupon_currency is not None else get_money_currency(bond.nominal),
+        )
+        annual_coupon = (self._calculate_coupon_after_tax(coupon) * Decimal(bond.coupon_quantity_per_year))
 
         return annual_coupon / price * Decimal(100)
 
     def _get_next_coupon(
         self,
         figi: str,
-    ) -> Decimal:
+    ) -> tuple[Decimal, str]:
         """
-        Вернуть размер ближайшего купона.
+        Вернуть размер и валюту ближайшего купона.
 
         :param figi: FIGI облигации
-        :return: размер ближайшего купона или `0`, если купона нет
+        :return: размер ближайшего купона и код валюты; `0` и `rub`, если купона нет
         """
 
         coupon = self._adapter.get_next_bond_coupon(figi)
 
         if coupon is None:
-            return Decimal(0)
+            return Decimal(0), 'rub'
 
-        return self._money_to_decimal(coupon.pay_one_bond)
+        return self._money_to_decimal(coupon.pay_one_bond), get_money_currency(coupon.pay_one_bond)
+
+    def _get_rate_to_rub(self, currency: str | None) -> Decimal:
+        """
+        Получить курс валюты к рублю.
+
+        Курс запрашивается у адаптера один раз на валюту и кешируется.
+
+        :param currency: код валюты
+        :return: сколько рублей стоит одна единица валюты
+        """
+        code = normalize_currency(currency)
+
+        if code == 'rub':
+            return Decimal(1)
+
+        if code not in self._currency_rates_cache:
+            self._currency_rates_cache[code] = self._adapter.get_currency_rate(code)
+
+        return self._currency_rates_cache[code]
+
+    def _to_rub(self, amount: Decimal, currency: str | None) -> Decimal:
+        """
+        Перевести сумму из указанной валюты в рубли.
+
+        :param amount: сумма в исходной валюте
+        :param currency: код валюты
+        :return: сумма в рублях
+        """
+        return amount * self._get_rate_to_rub(currency)
+
+    def _convert_currency(
+        self,
+        amount: Decimal,
+        from_currency: str | None,
+        to_currency: str | None,
+    ) -> Decimal:
+        """
+        Перевести сумму из одной валюты в другую через рубли.
+
+        :param amount: сумма в исходной валюте
+        :param from_currency: код исходной валюты
+        :param to_currency: код целевой валюты
+        :return: сумма в целевой валюте
+        """
+        from_code = normalize_currency(from_currency)
+        to_code = normalize_currency(to_currency)
+
+        if from_code == to_code:
+            return amount
+
+        amount_rub = self._to_rub(amount, from_code)
+
+        return amount_rub / self._get_rate_to_rub(to_code)
 
     def _calculate_coupon_after_tax(
         self,
@@ -903,6 +1006,17 @@ class BondService(MoneyFormatterMixin):
         bond = metrics.bond
         position = metrics.position
         prefix = '~' if bond.floating_coupon_flag else ''
+        bond_currency = get_money_currency(bond.nominal)
+        buy_price = self._format_decimal_with_currency(position.average_position_price, position.currency)
+
+        if bond_currency != 'rub' and normalize_currency(position.currency) != bond_currency:
+            converted_price = self._convert_currency(
+                position.average_position_price,
+                position.currency,
+                bond_currency,
+            )
+            converted_price_str = self._format_decimal_with_currency(converted_price, bond_currency)
+            buy_price = f'{buy_price} ({converted_price_str})'
 
         return BondInfo(
             name=bond.name,
@@ -911,11 +1025,17 @@ class BondService(MoneyFormatterMixin):
             nominal=self._format_money(bond.nominal),
             amortization=self._bool_marker(bond.amortization_flag),
             floater=self._bool_marker(bond.floating_coupon_flag),
-            buy_price=f'{position.average_position_price:.2f} ₽',
+            buy_price=buy_price,
             quantity=position.quantity,
             coupons_per_year=bond.coupon_quantity_per_year,
-            next_coupon_before_tax=f'{metrics.next_coupon:.2f} ₽',
-            next_coupon_after_tax=f'{self._calculate_coupon_after_tax(metrics.next_coupon):.2f} ₽',
+            next_coupon_before_tax=self._format_decimal_with_currency(
+                metrics.next_coupon,
+                metrics.next_coupon_currency,
+            ),
+            next_coupon_after_tax=self._format_decimal_with_currency(
+                self._calculate_coupon_after_tax(metrics.next_coupon),
+                metrics.next_coupon_currency,
+            ),
             portfolio_percent=f'{self._calculate_position_percent(position, total_bonds_quantity):.2f}%',
             company_portfolio_percent=company_portfolio_percent,
             yield_to_maturity=self._format_ytm(

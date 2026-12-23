@@ -7,6 +7,7 @@ import pytest
 from freezegun import freeze_time
 
 from bonds.report import BondReport
+from bonds.schemas import CouponPayment
 from tests.conftest import fake
 
 
@@ -24,6 +25,27 @@ class TestFormatBuyPrice:
         result = BondReport()._format_buy_price('1100.00 ₽', '1000.00 ₽')
 
         assert BondReport.COLOR_RED in result
+
+    def test_converted_price_below_nominal_is_green(self, make_report):
+        """Цена в валюте бумаги ниже номинала раскрашивается в зелёный."""
+        result = make_report._format_buy_price('1047.00 ₽ (87.25 ¥)', '100.00 ¥')
+
+        assert BondReport.COLOR_GREEN in result
+        assert '1047.00 ₽ (87.25 ¥)' in result
+
+    def test_converted_price_above_nominal_is_red(self, make_report):
+        """Цена в валюте бумаги выше номинала раскрашивается в красный."""
+        result = make_report._format_buy_price('1200.00 ₽ (120.00 ¥)', '100.00 ¥')
+
+        assert BondReport.COLOR_RED in result
+
+    def test_different_currencies_without_conversion_not_colored(self, make_report):
+        """Цена в рублях и номинал в юанях без пересчёта не сравниваются."""
+        result = make_report._format_buy_price('1047.00 ₽', '100.00 ¥')
+
+        assert BondReport.COLOR_GREEN not in result
+        assert BondReport.COLOR_RED not in result
+        assert '1047.00 ₽' in result
 
 
 class TestFormatMaturity:
@@ -209,6 +231,21 @@ class TestParseCouponPayment:
         assert result.quantity == 37
         assert result.coupon_per_bond == Decimal('13.59')
         assert result.total_amount == Decimal('502.83')
+        assert result.currency == 'rub'
+
+    def test_parses_coupon_payment_currency(self, make_report) -> None:
+        """Валюта выплаты восстанавливается из JSON."""
+        data = {
+            'bond_name': 'Полипласт П02-БО-08',
+            'quantity': 7,
+            'coupon_per_bond': '1.00',
+            'total_amount': '7.00',
+            'currency': 'cny',
+        }
+
+        result = make_report._parse_coupon_payment(data)
+
+        assert result.currency == 'cny'
 
 
 class TestParseCouponDay:
@@ -304,6 +341,24 @@ class TestParseCouponMonth:
         assert result.paid_amount is None
         assert result.remaining_amount is None
         assert len(result.days) == 1
+
+
+class TestPrintCouponPayment:
+    """Тесты вывода одной купонной выплаты."""
+    def test_prints_cny_symbol(self, make_report, capsys) -> None:
+        """Купонная выплата в юанях выводится с символом ¥."""
+        payment = CouponPayment(
+            bond_name='Полипласт П02-БО-08',
+            quantity=7,
+            coupon_per_bond=Decimal('1.00'),
+            total_amount=Decimal('7.00'),
+            currency='cny',
+        )
+
+        make_report._print_coupon_payment(payment)
+
+        output = capsys.readouterr().out
+        assert '7 x 1.00 ¥ = 7.00 ¥' in output
 
 
 class TestPrintCouponMonthSummary:

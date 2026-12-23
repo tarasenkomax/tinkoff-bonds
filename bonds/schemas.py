@@ -13,6 +13,7 @@ class AggregatedBondPosition:
     quantity: int
     average_position_price: Decimal
     current_price: Decimal
+    currency: str = 'rub'
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ class _BondMetrics:
     coupon_yield_after_tax: Decimal
     annual_coupon_before_tax: Decimal
     annual_coupon_after_tax: Decimal
+    next_coupon_currency: str = 'rub'
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,7 @@ class CouponPayment:
     quantity: int
     coupon_per_bond: Decimal
     total_amount: Decimal
+    currency: str = 'rub'
 
     def to_dict(self) -> dict:
         """Преобразовать DTO в словарь для JSON."""
@@ -103,6 +106,7 @@ class CouponPayment:
             'quantity': self.quantity,
             'coupon_per_bond': str(self.coupon_per_bond),
             'total_amount': str(self.total_amount),
+            'currency': self.currency,
         }
 
 

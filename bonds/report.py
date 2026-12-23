@@ -4,6 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from bonds.mixins import get_currency_symbol
 from bonds.schemas import (
     BondInfo,
     BondPortfolioInfo,
@@ -29,7 +30,7 @@ class BondReport:
     NOMINAL_WIDTH = 14
     AMORTIZATION_WIDTH = 8
     FLOATER_WIDTH = 10
-    BUY_PRICE_WIDTH = 15
+    BUY_PRICE_WIDTH = 24
     QUANTITY_WIDTH = 8
     COUPONS_WIDTH = 10
     COUPON_WIDTH = 22
@@ -186,12 +187,13 @@ class BondReport:
 
         coupon_per_bond = payment.coupon_per_bond
         total_amount = payment.total_amount
+        currency_symbol = get_currency_symbol(payment.currency)
 
         print(
             f'  {bond_name:<32}'
             f'{quantity:>5} x '
-            f'{self._format_calendar_number(coupon_per_bond)} ₽ = '
-            f'{self._format_calendar_number(total_amount)} ₽',
+            f'{self._format_calendar_number(coupon_per_bond)} {currency_symbol} = '
+            f'{self._format_calendar_number(total_amount)} {currency_symbol}',
         )
 
     @staticmethod
@@ -204,11 +206,13 @@ class BondReport:
         cls,
         value: Decimal,
         sign: bool = False,
+        currency: str | None = 'rub',
     ) -> str:
         """Отформатировать денежную сумму с валютой и необязательным знаком."""
         prefix = '+' if sign and value >= 0 else ''
+        currency_symbol = get_currency_symbol(currency)
 
-        return f'{prefix}{cls._format_calendar_number(value)} ₽'
+        return f'{prefix}{cls._format_calendar_number(value)} {currency_symbol}'
 
     @staticmethod
     def _format_percent(value: Decimal) -> str:
@@ -261,14 +265,41 @@ class BondReport:
         """Раскрасить цену покупки (зелёный — ниже номинала, красный — выше)."""
         color = ''
 
-        buy_val = Decimal(buy_price.replace(' ₽', '').replace(' ', ''))
-        nom_val = Decimal(nominal.replace(' ₽', '').replace(' ', ''))
-        if buy_val < nom_val:
-            color = self.COLOR_GREEN
-        elif buy_val > nom_val:
-            color = self.COLOR_RED
+        buy_val, buy_currency = self._parse_money_string(buy_price)
+        nom_val, nom_currency = self._parse_money_string(nominal)
+        comparison_val = None
+
+        if buy_currency == nom_currency:
+            comparison_val = buy_val
+        else:
+            _, separator, converted_part = buy_price.partition(' (')
+            if separator and converted_part.endswith(')'):
+                converted_val, converted_currency = self._parse_money_string(converted_part[:-1])
+                if converted_currency == nom_currency:
+                    comparison_val = converted_val
+
+        if comparison_val is not None:
+            if comparison_val < nom_val:
+                color = self.COLOR_GREEN
+            elif comparison_val > nom_val:
+                color = self.COLOR_RED
 
         return self._colorize(buy_price, color, self.BUY_PRICE_WIDTH)
+
+    @staticmethod
+    def _parse_money_string(value: str) -> tuple[Decimal, str]:
+        """
+        Разобрать сумму с символом валюты на число и символ.
+
+        Дополнительное значение в скобках, например `1046.86 ₽ (85.39 ¥)`, отбрасывается.
+
+        :param value: строка вида `1000.00 ₽` или `1000.00 ₽ (100.00 ¥)`
+        :return: число и символ валюты
+        """
+        main_part = value.split(' (', 1)[0]
+        number_part, _, currency = main_part.rpartition(' ')
+
+        return Decimal(number_part.replace(' ', '')), currency
 
     def _format_portfolio_percent(self, bond: BondInfo) -> str:
         """
@@ -465,6 +496,7 @@ class BondReport:
             quantity=data['quantity'],
             coupon_per_bond=Decimal(str(data['coupon_per_bond'])),
             total_amount=Decimal(str(data['total_amount'])),
+            currency=data.get('currency', 'rub'),
         )
 
     @classmethod

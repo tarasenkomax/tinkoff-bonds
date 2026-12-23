@@ -76,13 +76,14 @@ def make_coupon():
         days: int = 30,
         *,
         pay_one_bond_units: int = 10,
+        pay_one_bond_currency: str = 'rub',
         coupon_date: datetime | None = None,
     ) -> MagicMock:
         coupon = MagicMock()
         coupon.coupon_date = (
             coupon_date if coupon_date is not None else datetime.now(timezone.utc) + timedelta(days=days)
         )
-        coupon.pay_one_bond = MagicMock(units=pay_one_bond_units, nano=0)
+        coupon.pay_one_bond = MagicMock(units=pay_one_bond_units, nano=0, currency=pay_one_bond_currency)
         return coupon
 
     return _make
@@ -91,10 +92,11 @@ def make_coupon():
 @pytest.fixture
 def make_money():
     """Фабрика MoneyValue."""
-    def _make(units: int = 0, nano: int = 0) -> MagicMock:
+    def _make(units: int = 0, nano: int = 0, currency: str = 'rub') -> MagicMock:
         money = MagicMock()
         money.units = units
         money.nano = nano
+        money.currency = currency
         return money
 
     return _make
@@ -108,6 +110,7 @@ def make_bond(make_money):
         name: str | None = None,
         maturity_date: datetime | None = None,
         nominal_units: int = 1000,
+        nominal_currency: str = 'rub',
         coupon_quantity_per_year: int = 2,
         floating_coupon_flag: bool = False,
         amortization_flag: bool = False,
@@ -115,7 +118,7 @@ def make_bond(make_money):
         bond = MagicMock()
         bond.name = name or fake.company() + ' БО-П01'
         bond.maturity_date = maturity_date or datetime(2040, 10, 3, tzinfo=timezone.utc)
-        bond.nominal = make_money(units=nominal_units)
+        bond.nominal = make_money(units=nominal_units, currency=nominal_currency)
         bond.coupon_quantity_per_year = coupon_quantity_per_year
         bond.floating_coupon_flag = floating_coupon_flag
         bond.amortization_flag = amortization_flag
@@ -133,14 +136,15 @@ def make_position(make_money, make_figi):
         quantity_units: int = 10,
         average_price_units: int = 900,
         current_price_units: int = 950,
+        currency: str = 'rub',
         instrument_type: str = 'bond',
     ) -> MagicMock:
         position = MagicMock()
         position.figi = figi or make_figi()
         position.instrument_type = instrument_type
         position.quantity.units = quantity_units
-        position.average_position_price_fifo = make_money(units=average_price_units)
-        position.current_price = make_money(units=current_price_units)
+        position.average_position_price_fifo = make_money(units=average_price_units, currency=currency)
+        position.current_price = make_money(units=current_price_units, currency=currency)
         return position
 
     return _make
@@ -155,12 +159,14 @@ def make_aggregated_position(make_figi):
         quantity: int = 10,
         average_position_price: Decimal = Decimal('900'),
         current_price: Decimal = Decimal('950'),
+        currency: str = 'rub',
     ) -> AggregatedBondPosition:
         return AggregatedBondPosition(
             figi=figi or make_figi(),
             quantity=quantity,
             average_position_price=average_position_price,
             current_price=current_price,
+            currency=currency,
         )
 
     return _make
@@ -176,6 +182,7 @@ def make_adapter_mock():
         next_coupons_by_figi: dict[str, MagicMock | None] | None = None,
         coupon_events_by_figi: dict[str, list[MagicMock]] | None = None,
         operations: list[MagicMock] | None = None,
+        currency_rates: dict[str, Decimal] | None = None,
     ) -> MagicMock:
         adapter = MagicMock()
         adapter.get_portfolios.return_value = portfolios or []
@@ -184,6 +191,8 @@ def make_adapter_mock():
         adapter.get_next_bond_coupon.side_effect = lambda figi: (next_coupons_by_figi or {}).get(figi)
         adapter.get_bond_coupons.side_effect = lambda figi: (coupon_events_by_figi or {}).get(figi, [])
         adapter.get_all_operations.return_value = operations or []
+        rates = {key.lower(): value for key, value in (currency_rates or {}).items()}
+        adapter.get_currency_rate.side_effect = lambda currency: rates.get(currency.lower(), Decimal(1))
 
         return adapter
 
@@ -305,6 +314,8 @@ def make_coupon_metric(make_bond):
         name: str = 'Тестовая облигация',
         quantity: int = 2,
         next_coupon: Decimal = Decimal('10'),
+        next_coupon_currency: str = 'rub',
+        nominal_currency: str = 'rub',
         floating_coupon_flag: bool = False,
     ) -> _BondMetrics:
         return _BondMetrics(
@@ -316,9 +327,11 @@ def make_coupon_metric(make_bond):
             ),
             bond=make_bond(
                 name=name,
+                nominal_currency=nominal_currency,
                 floating_coupon_flag=floating_coupon_flag,
             ),
             next_coupon=next_coupon,
+            next_coupon_currency=next_coupon_currency,
             ytm_before_tax=Decimal('0'),
             ytm_after_tax=Decimal('0'),
             coupon_yield_before_tax=Decimal('0'),
