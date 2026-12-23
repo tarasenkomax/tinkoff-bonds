@@ -977,7 +977,6 @@ class TestBuildMonthDays:
 
         assert len(result) == 1
         assert result[0].date == today
-        assert result[0].label == '19.11'
         assert result[0].payments == []
 
     def test_does_not_add_today_for_another_month(self) -> None:
@@ -1041,8 +1040,8 @@ class TestBuildCouponCalendar:
         )
 
         assert len(result) == 12
-        assert result[0].name == 'НОЯБРЬ'
-        assert result[-1].name == 'ОКТЯБРЬ'
+        assert (result[0].year, result[0].month) == (2026, 11)
+        assert (result[-1].year, result[-1].month) == (2027, 10)
 
     def test_calculates_coupon_payments_after_tax(self, make_coupon_metric) -> None:
         """Проверяет расчёт купона после НДФЛ и общей суммы выплаты."""
@@ -1259,13 +1258,11 @@ class TestCouponCalendarSerialization:
         """Проверяет преобразование дня с выплатами в словарь."""
         day = CouponDay(
             date=date(2026, 11, 19),
-            label='19.11',
             payments=[],
         )
 
         assert day.to_dict() == {
             'date': '2026-11-19',
-            'label': '19.11',
             'payments': [],
         }
 
@@ -1274,7 +1271,6 @@ class TestCouponCalendarSerialization:
         month = CouponMonth(
             year=2026,
             month=11,
-            name='НОЯБРЬ',
             total_amount=MoneyAmount(Decimal('100'), 'rub'),
             days=[],
             paid_amount=MoneyAmount(Decimal('30'), 'rub'),
@@ -1286,13 +1282,13 @@ class TestCouponCalendarSerialization:
         assert result['paid_amount'] == {'amount': 30.0, 'currency': 'rub'}
         assert result['remaining_amount'] == {'amount': 70.0, 'currency': 'rub'}
         assert 'is_current_month' not in result
+        assert 'name' not in result
 
     def test_does_not_serialize_paid_amounts_for_future_month(self) -> None:
         """Проверяет отсутствие полей фактических выплат у будущего месяца."""
         month = CouponMonth(
             year=2026,
             month=12,
-            name='ДЕКАБРЬ',
             total_amount=MoneyAmount(Decimal('100'), 'rub'),
             days=[],
         )
@@ -1302,3 +1298,4 @@ class TestCouponCalendarSerialization:
         assert 'paid_amount' not in result
         assert 'remaining_amount' not in result
         assert 'is_current_month' not in result
+        assert 'name' not in result

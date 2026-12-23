@@ -382,7 +382,6 @@ def make_coupon_month():
         return CouponMonth(
             year=2026,
             month=11,
-            name='НОЯБРЬ',
             total_amount=MoneyAmount(Decimal('1000.00'), 'rub'),
             days=[],
             paid_amount=MoneyAmount(Decimal('800.00'), 'rub'),

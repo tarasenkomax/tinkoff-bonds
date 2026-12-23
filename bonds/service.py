@@ -37,21 +37,6 @@ class BondService(MoneyFormatterMixin):
 
     MOSCOW_TZ = ZoneInfo('Europe/Moscow')
 
-    MONTHS = (
-        'ЯНВАРЬ',
-        'ФЕВРАЛЬ',
-        'МАРТ',
-        'АПРЕЛЬ',
-        'МАЙ',
-        'ИЮНЬ',
-        'ИЮЛЬ',
-        'АВГУСТ',
-        'СЕНТЯБРЬ',
-        'ОКТЯБРЬ',
-        'НОЯБРЬ',
-        'ДЕКАБРЬ',
-    )
-
     def __init__(self, adapter: TinkoffInvestAdapter) -> None:
         self._adapter = adapter
         self._metrics_cache: list[_BondMetrics] | None = None
@@ -350,7 +335,6 @@ class BondService(MoneyFormatterMixin):
                 month_data = CouponMonth(
                     year=year,
                     month=month,
-                    name=self.MONTHS[month - 1],
                     total_amount=MoneyAmount(total_amount, 'rub'),
                     days=days,
                     paid_amount=MoneyAmount(paid_amount, 'rub'),
@@ -360,7 +344,6 @@ class BondService(MoneyFormatterMixin):
                 month_data = CouponMonth(
                     year=year,
                     month=month,
-                    name=self.MONTHS[month - 1],
                     total_amount=MoneyAmount(total_amount, 'rub'),
                     days=days,
                 )
@@ -405,7 +388,6 @@ class BondService(MoneyFormatterMixin):
             days.append(
                 CouponDay(
                     date=payment_date,
-                    label=payment_date.strftime('%d.%m'),
                     payments=payments,
                 ),
             )
@@ -417,7 +399,6 @@ class BondService(MoneyFormatterMixin):
                 days.append(
                     CouponDay(
                         date=today,
-                        label=today.strftime('%d.%m'),
                         payments=[],
                     ),
                 )

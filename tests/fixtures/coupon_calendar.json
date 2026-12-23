@@ -4,7 +4,6 @@
         {
             "year": 2026,
             "month": 11,
-            "name": "НОЯБРЬ",
             "total_amount": {
                 "amount": 21264.19,
                 "currency": "rub"
@@ -20,7 +19,6 @@
             "days": [
                 {
                     "date": "2026-11-19",
-                    "label": "19.11",
                     "payments": [
                         {
                             "bond_name": "Легенда БО 002P-07",
@@ -50,7 +48,6 @@
                 },
                 {
                     "date": "2026-11-25",
-                    "label": "25.11",
                     "payments": []
                 }
             ]
@@ -58,7 +55,6 @@
         {
             "year": 2026,
             "month": 12,
-            "name": "ДЕКАБРЬ",
             "total_amount": {
                 "amount": 26155.56,
                 "currency": "rub"
@@ -66,7 +62,6 @@
             "days": [
                 {
                     "date": "2026-12-04",
-                    "label": "04.12",
                     "payments": [
                         {
                             "bond_name": "ОФЗ 26254",

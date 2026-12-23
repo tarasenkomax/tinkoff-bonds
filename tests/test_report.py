@@ -293,7 +293,6 @@ class TestParseCouponDay:
         result = make_report._parse_coupon_day(day_data)
 
         assert result.date == date(2026, 11, 19)
-        assert result.label == '19.11'
         assert len(result.payments) == 2
         assert result.payments[0].bond_name == 'Легенда БО 002P-07'
         assert result.payments[1].bond_name == 'Селигдар 001Р-02'
@@ -328,7 +327,6 @@ class TestParseCouponMonth:
 
         assert result.year == 2026
         assert result.month == 11
-        assert result.name == 'НОЯБРЬ'
         assert result.total_amount == MoneyAmount(Decimal('21264.19'), 'rub')
         assert result.paid_amount == MoneyAmount(Decimal('13989.92'), 'rub')
         assert result.remaining_amount == MoneyAmount(Decimal('7274.27'), 'rub')

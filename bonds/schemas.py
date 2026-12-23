@@ -135,14 +135,12 @@ class CouponDay:
     """Купонные выплаты за один календарный день."""
 
     date: date
-    label: str
     payments: list[CouponPayment]
 
     def to_dict(self) -> dict:
         """Преобразовать DTO в словарь для JSON."""
         return {
             'date': self.date.isoformat(),
-            'label': self.label,
             'payments': [payment.to_dict() for payment in self.payments],
         }
 
@@ -153,7 +151,6 @@ class CouponMonth:
 
     year: int
     month: int
-    name: str
     total_amount: MoneyAmount
     days: list[CouponDay]
     paid_amount: MoneyAmount | None = None
@@ -164,7 +161,6 @@ class CouponMonth:
         data = {
             'year': self.year,
             'month': self.month,
-            'name': self.name,
             'total_amount': self.total_amount.to_dict(),
             'days': [day.to_dict() for day in self.days],
         }
