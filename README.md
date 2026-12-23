@@ -130,7 +130,7 @@ pre-commit run --all-files
 - **`BondService`** (`bonds/service.py`) — бизнес-логика: агрегация позиций, расчёты, сборка JSON портфеля и календаря.
 - **`BondReport`** (`bonds/report.py`) — представление: парсит готовый JSON, печатает таблицы, сохраняет файлы.
 - **`bonds/schemas.py`** — frozen DTO и `to_dict()`.
-- **`bonds/mixins.py`** — конвертация `MoneyValue`/`Quotation` в `Decimal`, форматирование валют.
+- **`bonds/money.py`** — конвертация `MoneyValue` в `Decimal` и работа с валютами.
 - **`bonds/ratings.py`** — ручной справочник кредитных рейтингов.
 - **`bonds/conf.py`** — чтение `.env`.
 

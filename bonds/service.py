@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from t_tech.invest.schemas import Bond, OperationState, OperationType, PortfolioPosition
 
 from bonds.adapter import TinkoffInvestAdapter
-from bonds.mixins import MoneyFormatterMixin, get_money_currency, normalize_currency
+from bonds.money import get_money_currency, money_to_decimal, normalize_currency
 from bonds.ratings import get_rating
 from bonds.schemas import (
     AggregatedBondPosition,
@@ -28,7 +28,7 @@ from bonds.schemas import (
 )
 
 
-class BondService(MoneyFormatterMixin):
+class BondService:
     """Сервис получения информации об облигациях пользователя."""
 
     TAX_RATE = Decimal('0.13')
@@ -189,7 +189,7 @@ class BondService(MoneyFormatterMixin):
 
         for operation in operations:
             payment = operation.payment
-            amount = self._money_to_decimal(payment)
+            amount = money_to_decimal(payment)
             currency = get_money_currency(payment)
             paid_by_figi[operation.figi] += self._to_rub(amount, currency)
 
@@ -263,7 +263,7 @@ class BondService(MoneyFormatterMixin):
                     valid_events,
                     key=lambda item: self._get_coupon_local_date(item.coupon_date),
             ):
-                coupon_before_tax = self._money_to_decimal(event.pay_one_bond)
+                coupon_before_tax = money_to_decimal(event.pay_one_bond)
                 coupon_currency = get_money_currency(event.pay_one_bond)
 
                 if coupon_before_tax > 0:
@@ -698,8 +698,8 @@ class BondService(MoneyFormatterMixin):
 
                 qty = Decimal(units)
                 total_quantity += units
-                total_invested += (self._money_to_decimal(position.average_position_price_fifo) * qty)
-                total_current_value += (self._money_to_decimal(position.current_price) * qty)
+                total_invested += (money_to_decimal(position.average_position_price_fifo) * qty)
+                total_current_value += (money_to_decimal(position.current_price) * qty)
 
             if total_quantity == 0:
                 continue
@@ -782,7 +782,7 @@ class BondService(MoneyFormatterMixin):
             return Decimal(0)
 
         nominal = self._to_rub(
-            self._money_to_decimal(bond.nominal),
+            money_to_decimal(bond.nominal),
             get_money_currency(bond.nominal),
         )
         coupon = self._to_rub(
@@ -882,7 +882,7 @@ class BondService(MoneyFormatterMixin):
         if coupon is None:
             return Decimal(0), 'rub'
 
-        return self._money_to_decimal(coupon.pay_one_bond), get_money_currency(coupon.pay_one_bond)
+        return money_to_decimal(coupon.pay_one_bond), get_money_currency(coupon.pay_one_bond)
 
     def _get_rate_to_rub(self, currency: str | None) -> Decimal:
         """
@@ -1000,7 +1000,7 @@ class BondService(MoneyFormatterMixin):
             name=bond.name,
             rating=get_rating(bond.name),
             maturity_date=self._format_maturity_date(bond),
-            nominal=MoneyAmount(self._money_to_decimal(bond.nominal), bond_currency),
+            nominal=MoneyAmount(money_to_decimal(bond.nominal), bond_currency),
             amortization=self._bool_marker(bond.amortization_flag),
             floater=self._bool_marker(bond.floating_coupon_flag),
             buy_price=buy_price,

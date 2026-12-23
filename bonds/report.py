@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from bonds.mixins import get_currency_symbol
+from bonds.money import get_currency_symbol
 from bonds.schemas import (
     BondInfo,
     BondPortfolioInfo,

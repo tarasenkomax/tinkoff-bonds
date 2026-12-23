@@ -8,7 +8,7 @@ from typing import Any
 from t_tech.invest import Client, InstrumentIdType
 
 from bonds.exceptions import CurrencyRateError, InvestAccountAccessError
-from bonds.mixins import NANO_DIVISOR, normalize_currency
+from bonds.money import NANO_DIVISOR, normalize_currency
 
 
 class TinkoffInvestAdapter:
