@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -198,8 +198,11 @@ def make_adapter_mock():
         adapter.get_portfolios.return_value = portfolios or []
 
         adapter.get_bond_by_figi.side_effect = lambda figi: (bonds_by_figi or {}).get(figi)
-        adapter.get_next_bond_coupon.side_effect = lambda figi: (next_coupons_by_figi or {}).get(figi)
-        adapter.get_bond_coupons.side_effect = lambda figi: (coupon_events_by_figi or {}).get(figi, [])
+        events_by_figi = {figi: list(events) for figi, events in (coupon_events_by_figi or {}).items()}
+        for figi, coupon in (next_coupons_by_figi or {}).items():
+            if figi not in events_by_figi:
+                events_by_figi[figi] = [coupon] if coupon is not None else []
+        adapter.get_bond_coupons.side_effect = lambda figi: events_by_figi.get(figi, [])
         adapter.get_all_operations.return_value = operations or []
         rates = {key.lower(): value for key, value in (currency_rates or {}).items()}
         adapter.get_currency_rate.side_effect = lambda currency: rates.get(currency.lower(), Decimal(1))
@@ -240,10 +243,10 @@ def make_bond_info():
         *,
         name: str | None = None,
         rating: str | None = None,
-        maturity_date: str = '03.10.2040',
+        maturity_date: date | None = date(2040, 10, 3),
         nominal: MoneyAmount | None = None,
-        amortization: str = '-',
-        floater: str = '-',
+        amortization: bool = False,
+        floater: bool = False,
         buy_price: MoneyAmount | None = None,
         buy_price_in_bond_currency: MoneyAmount | None = None,
         quantity: int | None = None,

@@ -282,18 +282,24 @@ class BondReport:
             return padded
         return padded.replace(text, f'{color}{text}{self.COLOR_RESET}')
 
-    def _format_maturity(self, maturity_date: str) -> str:
-        """Раскрасить дату погашения в зависимости от года."""
-        color = ''
-        if maturity_date and maturity_date != '-':
-            maturity_dt = datetime.strptime(maturity_date, '%d.%m.%Y')
-            current_year = datetime.now().year
-            if maturity_dt.year == current_year:
-                color = self.COLOR_LIGHT_YELLOW
-            elif maturity_dt.year == current_year + 1:
-                color = self.COLOR_YELLOW
+    def _format_maturity(self, maturity_date: date | None) -> str:
+        """Отформатировать и раскрасить дату погашения в зависимости от года."""
+        if maturity_date is None:
+            return self._colorize('-', '', self.MATURITY_WIDTH)
 
-        return self._colorize(maturity_date, color, self.MATURITY_WIDTH)
+        color = ''
+        current_year = datetime.now().year
+        if maturity_date.year == current_year:
+            color = self.COLOR_LIGHT_YELLOW
+        elif maturity_date.year == current_year + 1:
+            color = self.COLOR_YELLOW
+
+        return self._colorize(maturity_date.strftime('%d.%m.%Y'), color, self.MATURITY_WIDTH)
+
+    @staticmethod
+    def _bool_marker(value: bool) -> str:
+        """Преобразовать булев флаг в символьный маркер."""
+        return '+' if value else '-'
 
     def _format_buy_price(
         self,
@@ -378,7 +384,7 @@ class BondReport:
 
     def _format_ytm(self, bond: BondInfo) -> str:
         """Отформатировать пару значений YTM (до/после НДФЛ)."""
-        prefix = '~' if bond.floater == '+' else ''
+        prefix = '~' if bond.floater else ''
 
         return (
             f'{prefix}{bond.yield_to_maturity_before_tax:.2f}% / '
@@ -420,7 +426,7 @@ class BondReport:
         return BondInfo(
             name=data['name'],
             rating=data['rating'],
-            maturity_date=data['maturity_date'],
+            maturity_date=date.fromisoformat(data['maturity_date']) if data.get('maturity_date') else None,
             nominal=BondReport._parse_money(data['nominal']),
             amortization=data['amortization'],
             floater=data['floater'],
@@ -518,8 +524,8 @@ class BondReport:
                 f'{bond.rating:<{self.RATING_WIDTH}}'
                 f'{maturity}'
                 f'{nominal:<{self.NOMINAL_WIDTH}}'
-                f'{bond.amortization:<{self.AMORTIZATION_WIDTH}}'
-                f'{bond.floater:<{self.FLOATER_WIDTH}}'
+                f'{self._bool_marker(bond.amortization):<{self.AMORTIZATION_WIDTH}}'
+                f'{self._bool_marker(bond.floater):<{self.FLOATER_WIDTH}}'
                 f'{buy_price}'
                 f'{bond.quantity:<{self.QUANTITY_WIDTH}}'
                 f'{bond.coupons_per_year:<{self.COUPONS_WIDTH}}'

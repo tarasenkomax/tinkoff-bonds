@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -135,29 +135,6 @@ class TinkoffInvestAdapter:
             self._coupons_cache[figi] = events
 
         return events
-
-    def get_next_bond_coupon(self, figi: str) -> Any | None:
-        """
-        Вернуть ближайший купон по облигации.
-
-        Реализован поверх `get_bond_coupons`, чтобы не делать
-        лишний HTTP-запрос при повторных вызовах.
-
-        :param figi: FIGI облигации
-        :return: ближайшая купонная выплата или `None`, если её нет
-        """
-
-        now = datetime.now(timezone.utc)
-
-        upcoming = [
-            coupon for coupon in self.get_bond_coupons(figi)
-            if coupon.coupon_date is not None and now <= coupon.coupon_date <= now + timedelta(days=366)
-        ]
-
-        if not upcoming:
-            return None
-
-        return min(upcoming, key=lambda coupon: coupon.coupon_date)
 
     def get_currency_rate(self, currency: str) -> Decimal:
         """

@@ -35,13 +35,13 @@
         {
             "name": "ОФЗ 26254",
             "rating": "AAA",
-            "maturity_date": "03.10.2040",
+            "maturity_date": "2040-10-03",
             "nominal": {
                 "amount": 1000.0,
                 "currency": "rub"
             },
-            "amortization": "-",
-            "floater": "-",
+            "amortization": false,
+            "floater": false,
             "buy_price": {
                 "amount": 900.0,
                 "currency": "rub"
@@ -62,18 +62,18 @@
             "yield_to_maturity_before_tax": 7.41,
             "yield_to_maturity_after_tax": 6.45,
             "coupon_yield_before_tax": 6.67,
-            "coupon_yield_after_tax": 5.80
+            "coupon_yield_after_tax": 5.8
         },
         {
             "name": "Полипласт П02-БО-08",
             "rating": "BB+",
-            "maturity_date": "22.01.2027",
+            "maturity_date": "2027-01-22",
             "nominal": {
                 "amount": 100.0,
                 "currency": "cny"
             },
-            "amortization": "-",
-            "floater": "-",
+            "amortization": false,
+            "floater": false,
             "buy_price": {
                 "amount": 1046.86,
                 "currency": "rub"

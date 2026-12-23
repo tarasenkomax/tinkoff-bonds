@@ -5,7 +5,7 @@ import json
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -542,7 +542,7 @@ class BondService:
         """
         Собрать метрики по всем облигациям портфеля.
 
-        Сетевые вызовы (`get_bond_by_figi`, `get_next_bond_coupon`) выполняются параллельно в пуле потоков.
+        Сетевые вызовы (`get_bond_by_figi`, `get_bond_coupons`) выполняются параллельно в пуле потоков.
 
         Сетевые вызовы и расчёты выполняются один раз, результат переиспользуется в `_get_bonds` и `_get_portfolio_info`
         благодаря кешу `self._metrics_cache`.
@@ -876,11 +876,17 @@ class BondService:
         :param figi: FIGI облигации
         :return: размер ближайшего купона и код валюты; `0` и `rub`, если купона нет
         """
+        now = datetime.now(timezone.utc)
+        events = self._adapter.get_bond_coupons(figi)
+        upcoming = [
+            coupon for coupon in events
+            if coupon.coupon_date is not None and now <= coupon.coupon_date <= now + timedelta(days=366)
+        ]
 
-        coupon = self._adapter.get_next_bond_coupon(figi)
-
-        if coupon is None:
+        if not upcoming:
             return Decimal(0), 'rub'
+
+        coupon = min(upcoming, key=lambda item: item.coupon_date)
 
         return money_to_decimal(coupon.pay_one_bond), get_money_currency(coupon.pay_one_bond)
 
@@ -999,10 +1005,10 @@ class BondService:
         return BondInfo(
             name=bond.name,
             rating=get_rating(bond.name),
-            maturity_date=self._format_maturity_date(bond),
+            maturity_date=bond.maturity_date.date() if bond.maturity_date else None,
             nominal=MoneyAmount(money_to_decimal(bond.nominal), bond_currency),
-            amortization=self._bool_marker(bond.amortization_flag),
-            floater=self._bool_marker(bond.floating_coupon_flag),
+            amortization=bond.amortization_flag,
+            floater=bond.floating_coupon_flag,
             buy_price=buy_price,
             buy_price_in_bond_currency=buy_price_in_bond_currency,
             quantity=position.quantity,
@@ -1019,26 +1025,3 @@ class BondService:
             coupon_yield_before_tax=metrics.coupon_yield_before_tax,
             coupon_yield_after_tax=metrics.coupon_yield_after_tax,
         )
-
-    @staticmethod
-    def _format_maturity_date(bond: Bond) -> str:
-        """
-        Отформатировать дату погашения облигации.
-
-        :param bond: информация об облигации
-        :return: дата в формате `ДД.ММ.ГГГГ` или '-', если дата не задана
-        """
-        if not bond.maturity_date:
-            return '-'
-
-        return bond.maturity_date.strftime('%d.%m.%Y')
-
-    @staticmethod
-    def _bool_marker(value: bool) -> str:
-        """
-        Преобразовать булев флаг в символьный маркер.
-
-        :param value: значение флага
-        :return: '+' для `True`, '-' для `False`
-        """
-        return '+' if value else '-'

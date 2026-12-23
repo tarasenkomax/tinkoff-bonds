@@ -129,16 +129,26 @@ class TestFormatMaturity:
     @freeze_time('2025-05-20')
     def test_current_year_is_light_yellow(self):
         """Если погашение в текущем году — светло-жёлтый цвет."""
-        result = BondReport()._format_maturity('10.11.2025')
+        result = BondReport()._format_maturity(date(2025, 11, 10))
 
         assert BondReport.COLOR_LIGHT_YELLOW in result
+        assert '10.11.2025' in result
 
     @freeze_time('2025-05-20')
     def test_next_year_is_yellow(self):
         """Если погашение в следующем году — тёмно-жёлтый цвет."""
-        result = BondReport()._format_maturity('10.11.2026')
+        result = BondReport()._format_maturity(date(2026, 11, 10))
 
         assert BondReport.COLOR_YELLOW in result
+        assert '10.11.2026' in result
+
+    def test_none_maturity_is_dash(self):
+        """При отсутствии даты погашения выводится дефис без цвета."""
+        result = BondReport()._format_maturity(None)
+
+        assert '-' in result
+        assert BondReport.COLOR_YELLOW not in result
+        assert BondReport.COLOR_LIGHT_YELLOW not in result
 
 
 class TestFormatPortfolioPercent:

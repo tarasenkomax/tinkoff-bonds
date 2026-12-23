@@ -393,6 +393,94 @@ class TestCollectBondMetrics:
         assert metric.annual_coupon_after_tax == Decimal('52.2')  # 30*0.87 * 2
 
 
+class TestGetNextCoupon:
+    """Тесты выбора ближайшего купона в сервисе."""
+    def test_returns_closest_coupon(self, make_adapter_mock, make_coupon) -> None:
+        """Возвращается купон с ближайшей датой."""
+        events = [
+            make_coupon(days=30, pay_one_bond_units=30),
+            make_coupon(days=10, pay_one_bond_units=10),
+            make_coupon(days=90, pay_one_bond_units=90),
+        ]
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': events})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal('10'), 'rub')
+
+    def test_returns_cny_currency(self, make_adapter_mock, make_coupon) -> None:
+        """Валюта ближайшего купона возвращается вместе с суммой."""
+        coupon = make_coupon(
+            days=10,
+            pay_one_bond_units=1,
+            pay_one_bond_currency='cny',
+        )
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': [coupon]})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal('1'), 'cny')
+
+    def test_returns_zero_when_all_in_past(self, make_adapter_mock, make_coupon) -> None:
+        """Если все купоны в прошлом, возвращается ноль в рублях."""
+        events = [make_coupon(days=-5), make_coupon(days=-100)]
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': events})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal(0), 'rub')
+
+    def test_returns_zero_when_outside_horizon(self, make_adapter_mock, make_coupon) -> None:
+        """Если купон дальше 366 дней, он не выбирается."""
+        events = [make_coupon(days=400)]
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': events})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal(0), 'rub')
+
+    def test_returns_zero_when_events_empty(self, make_adapter_mock) -> None:
+        """При отсутствии событий возвращается ноль в рублях."""
+        service = BondService(make_adapter_mock(coupon_events_by_figi={'FIGI1': []}))
+
+        assert service._get_next_coupon('FIGI1') == (Decimal(0), 'rub')
+
+    def test_skips_coupons_with_none_date(
+        self,
+        make_adapter_mock,
+        make_coupon,
+    ) -> None:
+        """Купоны без даты пропускаются."""
+        bad = MagicMock(coupon_date=None)
+        good = make_coupon(days=20, pay_one_bond_units=7)
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': [bad, good]})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal('7'), 'rub')
+
+    @freeze_time('2025-06-15 12:00:00')
+    def test_includes_coupon_right_now(self, make_adapter_mock, make_money) -> None:
+        """Купон ровно «сейчас» включается в выбор."""
+        now = datetime.now(timezone.utc)
+        coupon = SimpleNamespace(
+            coupon_date=now,
+            pay_one_bond=make_money(units=5, currency='rub'),
+        )
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': [coupon]})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal('5'), 'rub')
+
+    @freeze_time('2025-06-15 12:00:00')
+    def test_includes_coupon_on_horizon_boundary(self, make_adapter_mock, make_money) -> None:
+        """Купон на границе now + 366 дней включается в выбор."""
+        now = datetime.now(timezone.utc)
+        coupon = SimpleNamespace(
+            coupon_date=now + timedelta(days=366),
+            pay_one_bond=make_money(units=5, currency='rub'),
+        )
+        adapter = make_adapter_mock(coupon_events_by_figi={'FIGI1': [coupon]})
+        service = BondService(adapter)
+
+        assert service._get_next_coupon('FIGI1') == (Decimal('5'), 'rub')
+
+
 class TestGetBonds:
     """Тесты публичного метода получения списка облигаций."""
     def test_empty_portfolio_returns_empty(self, make_adapter_mock) -> None:

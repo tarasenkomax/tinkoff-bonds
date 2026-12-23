@@ -11,6 +11,8 @@ def _serialize_field(value):
         return value.to_dict()
     if isinstance(value, Decimal):
         return float(value)
+    if isinstance(value, date):
+        return value.isoformat()
     return value
 
 
@@ -46,10 +48,10 @@ class BondInfo:
 
     name: str
     rating: str
-    maturity_date: str
+    maturity_date: date | None
     nominal: MoneyAmount
-    amortization: str
-    floater: str
+    amortization: bool
+    floater: bool
     buy_price: MoneyAmount
     buy_price_in_bond_currency: MoneyAmount | None
     quantity: int
