@@ -50,8 +50,6 @@ def get_currency_symbol(currency: str | None) -> str:
 
 
 class MoneyFormatterMixin:
-    NANO_DIVISOR = NANO_DIVISOR
-
     def _format_money(
         self,
         money: MoneyValue,
@@ -95,7 +93,7 @@ class MoneyFormatterMixin:
         :return: денежное значение в виде `Decimal`.
         """
 
-        return Decimal(money.units) + Decimal(money.nano) / self.NANO_DIVISOR
+        return Decimal(money.units) + Decimal(money.nano) / NANO_DIVISOR
 
     def _quotation_to_decimal(
         self,
@@ -108,4 +106,4 @@ class MoneyFormatterMixin:
         :return: значение в виде `Decimal`.
         """
 
-        return Decimal(quotation.units) + Decimal(quotation.nano) / self.NANO_DIVISOR
+        return Decimal(quotation.units) + Decimal(quotation.nano) / NANO_DIVISOR
